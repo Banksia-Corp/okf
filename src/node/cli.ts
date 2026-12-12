@@ -1,5 +1,5 @@
 /**
- * @fileoverview Command-line interface runner for Open Knowledge Format (OKF v0.2) tools.
+ * @fileoverview Command-line interface runner for Open Knowledge Format (OKF v0.3) tools.
  *
  * Implements CLI commands:
  * - `okf create` (alias: `new`): Scaffolds new concept documents with validated frontmatter.
@@ -17,8 +17,8 @@ import { resetCliExitCode, getCliExitCode } from './commands/common.js';
 const mainCommand = defineCommand({
   meta: {
     name: 'okf',
-    version: '0.2',
-    description: 'Open Knowledge Format (OKF v0.2) CLI',
+    version: '0.3',
+    description: 'Open Knowledge Format (OKF v0.3) CLI',
   },
   subCommands: {
     create: () => import('./commands/create.js').then((m) => m.createCommand),
@@ -37,12 +37,12 @@ const mainCommand = defineCommand({
  */
 export function printHelp(): void {
   console.log(`
-Open Knowledge Format (OKF v0.2) CLI
+Open Knowledge Format (OKF v0.3) CLI
 
 Usage:
   okf create <file> [options]         Create a new OKF concept document (alias: okf new)
-  okf validate [path]                 Validate OKF frontmatter schema in a file or directory
-  okf index [dir]                     Generate or update directory index.md
+  okf validate [path]                 Validate OKF v0.3 conformance in a file or directory
+  okf index [dir]                     Generate or update directory index.md (preserving root frontmatter)
   okf attest <file>                   Evaluate Attested Computation concept
   okf graph [dir] [--json]            Generate and display knowledge graph
   okf skill install [dir] [options]   Install OKF Agent Skill into workspace or user directory
@@ -54,9 +54,10 @@ Options for 'create':
   --type <type>                Concept type (default: 'concept')
   --desc, -d <description>     Concept description
   --tags <tag1,tag2>           Comma-separated tags
-  --status <status>            Status: active | draft | deprecated | archived (default: 'active')
-  --stale-after <YYYY-MM-DD>   Stale expiration date
-  --resource <uri>             Resource identifier or URI
+  --status <status>            Status: draft | stable | deprecated (default: 'stable')
+  --superseded-by <path>       Replacement concept path (used with --status deprecated)
+  --stale-after <timestamp>    Stale instant (YYYY-MM-DD or RFC 3339 date-time)
+  --resource <uri>             Resource URI or in-bundle path
   --body <body>                Initial body markdown content
   --force, -f                  Overwrite existing file
   --actor <id>                 Actor identifier for audit log (default: human:$USER)

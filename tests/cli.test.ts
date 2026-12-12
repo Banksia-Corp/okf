@@ -25,7 +25,7 @@ describe('CLI Commands End-to-End Integration', () => {
       const code1 = await runCli([]);
       expect(code1).toBe(0);
       expect(logSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Open Knowledge Format (OKF v0.2) CLI')
+        expect.stringContaining('Open Knowledge Format (OKF v0.3) CLI')
       );
 
       const code2 = await runCli(['--help']);
@@ -53,7 +53,7 @@ describe('CLI Commands End-to-End Integration', () => {
       const validDoc = `---
 type: concept
 title: Valid Concept
-status: active
+status: stable
 ---
 # Content
 Valid body.
@@ -69,9 +69,11 @@ Valid body.
 
     it('returns exit code 1 for invalid frontmatter', async () => {
       const invalidDoc = `---
-status: active
+type: concept
+generated:
+  by: not-a-valid-actor
 ---
-Missing type.
+Invalid actor in frontmatter.
 `;
       await fs.writeFile(path.join(tmpDir, 'invalid.md'), invalidDoc);
 
@@ -80,6 +82,55 @@ Missing type.
       errorSpy.mockRestore();
 
       expect(code).toBe(1);
+    });
+
+    it('warns with exit code 0 for non-concept markdown files like README.md (§3.2, §11.1)', async () => {
+      await fs.writeFile(
+        path.join(tmpDir, 'README.md'),
+        '# Readme\n\nPlain docs without frontmatter.\n'
+      );
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const code = await runCli(['validate', 'README.md']);
+
+      expect(code).toBe(0);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Skipped non-concept file')
+      );
+      warnSpy.mockRestore();
+    });
+
+    it('fails validation on malformed index.md, subdirectory index.md frontmatter, and invalid log.md headings (§8, §9, §11.1)', async () => {
+      await fs.writeFile(
+        path.join(tmpDir, 'index.md'),
+        '---\ntitle: [unclosed\n---\n# Root\n'
+      );
+      await fs.mkdir(path.join(tmpDir, 'sub'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'sub/index.md'),
+        '---\ntitle: Forbidden\n---\n# Sub\n'
+      );
+      await fs.writeFile(
+        path.join(tmpDir, 'log.md'),
+        '# Directory Update Log\n\n## May 22 2026\n* Entry\n'
+      );
+
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code = await runCli(['validate', tmpDir]);
+
+      expect(code).toBe(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Malformed YAML frontmatter in index.md')
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Subdirectory index.md MUST NOT contain YAML')
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Invalid log.md date heading')
+      );
+      errorSpy.mockRestore();
+      logSpy.mockRestore();
     });
 
     it('validates directory of concepts and summarizes count', async () => {
@@ -134,6 +185,34 @@ description: Authentication mechanics
       );
     });
 
+    it('preserves existing bundle-root index.md frontmatter on regeneration (§8.1)', async () => {
+      const rootIndex = `---
+okf_version: "0.3"
+title: Acme finance
+description: Income-statement metrics.
+license: CC-BY-4.0
+---
+
+# Old Content
+`;
+      await fs.writeFile(path.join(tmpDir, 'index.md'), rootIndex);
+      await fs.writeFile(
+        path.join(tmpDir, 'revenue.md'),
+        '---\ntype: Metric\ntitle: Revenue\ndescription: Annual revenue.\n---\nBody'
+      );
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code = await runCli(['index', tmpDir]);
+      logSpy.mockRestore();
+
+      expect(code).toBe(0);
+      const updated = await fs.readFile(path.join(tmpDir, 'index.md'), 'utf8');
+      expect(updated).toContain('okf_version: "0.3"');
+      expect(updated).toContain('title: Acme finance');
+      expect(updated).toContain('license: CC-BY-4.0');
+      expect(updated).toContain('* [Revenue](revenue.md) - Annual revenue.');
+    });
+
     it('fails when index is targeted on a non-directory file', async () => {
       const filePath = path.join(tmpDir, 'file.md');
       await fs.writeFile(filePath, 'plain file');
@@ -181,6 +260,76 @@ SELECT 1
           l.includes('[ATTESTATION READY] Attestation ready (runtime: bigquery')
         )
       ).toBe(true);
+    });
+
+    it('fails attestation when referenced external computation file does not exist (§10.3)', async () => {
+      const missingCompDoc = `---
+type: Attested Computation
+runtime: bigquery
+computation: /references/computations/missing.sql
+attester:
+  resource: /references/attesters/sql-equality.py
+---
+Uses external computation file.
+`;
+      await fs.writeFile(path.join(tmpDir, 'missing-comp.md'), missingCompDoc);
+
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const code = await runCli(['attest', 'missing-comp.md']);
+      errorSpy.mockRestore();
+
+      expect(code).toBe(1);
+    });
+
+    it('passes attestation for existing root-relative and file-relative external computation files (§10.3)', async () => {
+      await fs.writeFile(
+        path.join(tmpDir, 'index.md'),
+        '---\nokf_version: "0.3"\n---\n# Bundle\n'
+      );
+      await fs.mkdir(path.join(tmpDir, 'references/computations'), {
+        recursive: true,
+      });
+      await fs.mkdir(path.join(tmpDir, 'computations'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'references/computations/revenue.sql'),
+        'SELECT 1;\n'
+      );
+      await fs.writeFile(
+        path.join(tmpDir, 'computations/local.sql'),
+        'SELECT 2;\n'
+      );
+      await fs.writeFile(
+        path.join(tmpDir, 'computations/root-ref.md'),
+        `---
+type: Attested Computation
+runtime: bigquery
+computation: /references/computations/revenue.sql
+attester:
+  resource: /references/attesters/sql-equality.py
+---
+Uses root-relative file.
+`
+      );
+      await fs.writeFile(
+        path.join(tmpDir, 'computations/rel-ref.md'),
+        `---
+type: Attested Computation
+runtime: bigquery
+computation: ./local.sql
+attester:
+  resource: /references/attesters/sql-equality.py
+---
+Uses file-relative file.
+`
+      );
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code1 = await runCli(['attest', 'computations/root-ref.md']);
+      const code2 = await runCli(['attest', 'computations/rel-ref.md']);
+      logSpy.mockRestore();
+
+      expect(code1).toBe(0);
+      expect(code2).toBe(0);
     });
 
     it('fails attestation if concept type is not Attested Computation', async () => {

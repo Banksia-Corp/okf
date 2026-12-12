@@ -14,6 +14,7 @@ describe('Distribution and Artifact Verification', () => {
       'dist/node/index.js',
       'dist/okf.schema.json',
       'dist/okf-frontmatter.schema.json',
+      'dist/okf-bundle-metadata.schema.json',
       'dist/index.d.ts',
       'dist/node/index.d.ts',
       'skills/okf/SKILL.md',

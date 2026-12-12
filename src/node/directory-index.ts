@@ -1,8 +1,8 @@
 /**
- * @fileoverview Node.js automated directory index generator for OKF knowledge hierarchies.
+ * @fileoverview Node.js automated directory index generator for OKF v0.3 knowledge hierarchies (§8).
  *
  * Scans directories on disk using {@link FileSystemRepository}, discovers concept documents and subdirectories,
- * and writes a formatted `index.md` file.
+ * preserves any existing bundle-root `index.md` frontmatter verbatim (§8.1), and writes a formatted `index.md`.
  *
  * @packageDocumentation
  */
@@ -14,21 +14,36 @@ import { Concept } from '../schema.js';
 import { generateIndexMarkdown } from '../indexer.js';
 
 /**
+ * Extracts a leading YAML frontmatter block (`---\n...\n---`) verbatim from raw markdown, if present.
+ */
+function extractRawFrontmatter(raw: string): string | undefined {
+  const match = raw.match(
+    /^---[ \t]*\r?\n[\s\S]*?\r?\n---(?=[ \t]*(?:\r?\n|$))/
+  );
+  return match ? match[0] : undefined;
+}
+
+/**
  * Generates and writes an `index.md` navigation file for the specified directory path.
+ * Preserves existing YAML frontmatter on `index.md` when present (§8.1).
  *
  * @param dirPath - Filesystem path to the directory to index.
  * @returns A promise resolving to the normalized path of the generated `index.md`.
- *
- * @example
- * ```ts
- * const indexPath = await writeDirectoryIndex('./docs/concepts');
- * console.log(`Index generated at: ${indexPath}`);
- * ```
  */
 export async function writeDirectoryIndex(dirPath: string): Promise<string> {
   const repo = new FileSystemRepository(dirPath);
   const client = new Client({ repository: repo });
   const conceptFiles = await repo.listConcepts();
+
+  let existingFrontmatter: string | undefined;
+  if (await repo.exists('index.md')) {
+    try {
+      const existing = await repo.readConcept('index.md');
+      existingFrontmatter = extractRawFrontmatter(existing);
+    } catch {
+      // Ignore unreadable existing index
+    }
+  }
 
   const concepts = (
     await Promise.all(
@@ -43,7 +58,11 @@ export async function writeDirectoryIndex(dirPath: string): Promise<string> {
   ).filter((c): c is Concept => c !== null);
 
   const subdirs = await repo.listSubdirectories();
-  const markdown = generateIndexMarkdown({ subdirs, concepts });
+  const markdown = generateIndexMarkdown({
+    subdirs,
+    concepts,
+    frontmatter: existingFrontmatter,
+  });
   await repo.writeConcept('index.md', markdown);
   const resolvedDir = path.resolve(dirPath);
   const indexPath = path.join(resolvedDir, 'index.md');

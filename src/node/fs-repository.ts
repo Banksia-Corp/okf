@@ -143,6 +143,7 @@ export class FileSystemRepository implements QueryableRepository {
       for (const entry of entries) {
         if (
           entry.isFile() &&
+          !entry.name.startsWith('.') &&
           entry.name.endsWith('.md') &&
           entry.name !== 'index.md' &&
           entry.name !== 'log.md'

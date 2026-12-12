@@ -42,10 +42,11 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
       expect(content).toBe('# Nested Guide\n');
     });
 
-    it('lists concepts in directories while ignoring index.md and log.md', async () => {
+    it('lists concepts in directories while ignoring index.md, log.md, and dot-prefixed files (§3.1, §3.2)', async () => {
       const repo = new FileSystemRepository(tmpDir);
       await repo.writeConcept('alpha.md', 'Alpha');
       await repo.writeConcept('beta.md', 'Beta');
+      await repo.writeConcept('.hidden.md', 'Hidden');
       await repo.writeConcept('index.md', 'Index');
       await repo.writeConcept('log.md', 'Log');
       await fs.writeFile(path.join(tmpDir, 'ignored.txt'), 'Not MD');
@@ -74,8 +75,8 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
     });
   });
 
-  describe('NodeFileAuditLogger', () => {
-    it('creates log.md with table header and appends entries', async () => {
+  describe('NodeFileAuditLogger (OKF v0.3 §9)', () => {
+    it('creates log.md with date heading and prose bullet entries (no frontmatter)', async () => {
       const logger = new NodeFileAuditLogger(tmpDir);
       const logFilePath = await logger.append({
         actor: 'human:luis',
@@ -88,23 +89,22 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
       expect(logFilePath).toBe(path.join(tmpDir, 'log.md').replace(/\\/g, '/'));
       const content = await fs.readFile(logFilePath, 'utf8');
 
-      expect(content).toContain('# Bundle Update Log');
+      expect(content.startsWith('---')).toBe(false);
+      expect(content).toContain('# Directory Update Log');
+      expect(content).toContain('## 2026-09-26');
       expect(content).toContain(
-        '| Timestamp | Actor | Action | Target | Summary |'
-      );
-      expect(content).toContain(
-        '| 2026-09-26T12:00:00.000Z | `human:luis` | create | [guide.md](./guide.md) | Created guide concept |'
+        '* **Creation**: Created guide concept ([guide.md](guide.md)) by `human:luis`.'
       );
     });
 
-    it('appends multiple entries sequentially without overwriting header', async () => {
+    it('groups entries by date with newest date first (§9)', async () => {
       const logger = new NodeFileAuditLogger(tmpDir);
       await logger.append({
         actor: 'process:ci',
-        action: 'validate',
+        action: 'verify',
         target: 'bundle',
         summary: 'Passed validation',
-        timestamp: '2026-09-26T12:00:00Z',
+        timestamp: '2026-09-20T12:00:00Z',
       });
 
       await logger.append({
@@ -116,12 +116,48 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
       });
 
       const logContent = await fs.readFile(path.join(tmpDir, 'log.md'), 'utf8');
-      const lines = logContent.trim().split('\n');
+      const idxNew = logContent.indexOf('## 2026-09-26');
+      const idxOld = logContent.indexOf('## 2026-09-20');
+      expect(idxNew).toBeGreaterThan(-1);
+      expect(idxOld).toBeGreaterThan(idxNew);
+      expect(logContent).toContain('process:ci');
+      expect(logContent).toContain('agent/v1.0.0');
+    });
 
-      // Header is 4 lines: # Bundle Update Log, blank line, table header, separator; plus 2 data rows = 6 lines
-      expect(lines.length).toBe(6);
-      expect(lines[4]).toContain('process:ci');
-      expect(lines[5]).toContain('agent/v1.0.0');
+    it('keeps newest-first order when appending an older date and preserves CRLF line endings (§9)', async () => {
+      const logPath = path.join(tmpDir, 'log.md');
+      await fs.writeFile(
+        logPath,
+        '# Directory Update Log\r\n\r\n## 2026-09-26\r\n* **Update**: Existing entry.\r\n',
+        'utf8'
+      );
+
+      const logger = new NodeFileAuditLogger(tmpDir);
+      // Append an older date after a newer date
+      await logger.append({
+        actor: 'human:alice',
+        action: 'create',
+        target: 'old.md',
+        summary: 'Older backfill',
+        timestamp: '2026-09-15T10:00:00Z',
+      });
+      // Append to the same existing CRLF date heading
+      await logger.append({
+        actor: 'human:bob',
+        action: 'update',
+        target: 'same.md',
+        summary: 'Same day update',
+        timestamp: '2026-09-26T15:00:00Z',
+      });
+
+      const content = await fs.readFile(logPath, 'utf8');
+      expect(content.indexOf('## 2026-09-26')).toBeLessThan(
+        content.indexOf('## 2026-09-15')
+      );
+      // Should NOT create duplicate ## 2026-09-26 headings on CRLF files
+      expect(content.match(/^## 2026-09-26/gm)).toHaveLength(1);
+      expect(content).toContain('Same day update');
+      expect(content).toContain('Older backfill');
     });
   });
 });
