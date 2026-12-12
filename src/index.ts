@@ -17,6 +17,7 @@
  */
 
 export * from './schema.js';
+export * from './filter.js';
 export * from './parser.js';
 export * from './repository.js';
 export * from './graph.js';

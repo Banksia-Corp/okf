@@ -128,9 +128,9 @@ description: Authentication mechanics
 
       const indexPath = path.join(tmpDir, 'index.md');
       const content = await fs.readFile(indexPath, 'utf8');
-      expect(content).toContain('# Directory Index');
+      expect(content).toContain('# Concepts');
       expect(content).toContain(
-        '| [Authentication](./auth.md) | `security` | Authentication mechanics |'
+        '* [Authentication](auth.md) - Authentication mechanics'
       );
     });
 
@@ -253,7 +253,7 @@ Leaf node
 
       expect(code).toBe(0);
       const parsed = JSON.parse(jsonOutput);
-      expect(parsed.version).toBe('0.2');
+      expect(parsed.version).toBe('0.3');
       expect(parsed.nodes).toHaveLength(2);
       expect(parsed.edges).toHaveLength(1);
       expect(parsed.edges[0].source).toBe('node-a');
