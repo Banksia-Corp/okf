@@ -1,27 +1,25 @@
 ---
 type: Attested Computation
 title: Attested Computation Title
-description: Formal verification of computational behavior and reproducibility.
+description: Sanctioned computation and deterministic attestation contract.
 tags:
   - attestation
   - verification
-status: active
+status: stable
+runtime: bigquery
+parameters:
+  - { name: year, type: integer, required: true }
 executor:
-  type: shell
-  run: pnpm test
-receipt:
-  format: json
+  resource: /references/skills/run-computation.md
+  receipt: [job_id, executed_sql, result]
 attester:
-  type: runtime
-  verify: exit 0
+  resource: /references/attesters/verify-computation.py
 ---
 
-# Attested Computation Title
+# Computation
 
-## Assertion
+```sql
+SELECT 1 AS result
+```
 
-Describe the computational claim or invariance attested by this document.
-
-## Verification Instructions
-
-Run `okf attest <filepath>` to evaluate this attestation contract.
+Describe the computational claim or invariant attested by this document.

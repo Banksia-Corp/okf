@@ -1,6 +1,6 @@
 # @banksia/okf
 
-Open Knowledge Format (OKF v0.2) universal SDK, knowledge graph traversal engine, and Node.js adapter.
+Open Knowledge Format (OKF v0.3) universal SDK, knowledge graph traversal engine, and Node.js adapter.
 
 ## Overview
 

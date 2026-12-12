@@ -1,58 +1,61 @@
-# OKF Computational Attestation Specification
+# OKF v0.3 Computational Attestation Specification (§10)
 
-This reference describes the computational attestation protocol supported by OKF v0.2.
+This reference describes the Attested Computation contract supported by OKF v0.3.
 
 ---
 
 ## Overview
 
-OKF allows concepts to define **computational assertions** that can be programmatically verified and attested. This guarantees that technical claims, benchmarks, benchmarks, or invariants documented in markdown stay aligned with executable code reality.
+An **Attested Computation** is a standalone concept (`type: Attested Computation`) that defines both what a value means and a sanctioned, deterministic way to compute and verify it. Other concepts (e.g., `Metric`, `BigQuery Table`) link to it with standard Markdown links.
 
 ---
 
-## Frontmatter Contracts
+## Frontmatter Contract (§10.2)
 
-To qualify as an `Attested Computation`, the concept frontmatter MUST define:
+To qualify as attestable, an `Attested Computation` concept MUST provide:
 
 1. `type: Attested Computation`
-2. `executor`: Object specifying how to run the target program or benchmark.
-   - `type`: Environment runtime (`shell`, `docker`, `node`).
-   - `run`: Shell command to execute.
-3. `receipt`: Object specifying expected execution receipt structure.
-   - `format`: Format identifier (`json`, `junit`, `csv`).
-   - `schema` (optional): JSON schema describing output format.
-4. `attester`: Object defining the verification condition.
-   - `type`: Attestation mechanism (`static`, `runtime`, `crypto`).
-   - `verify`: Shell command or evaluation expression verifying concept veracity.
+2. `runtime` (string, **required**): Execution runtime (e.g., `bigquery`, `postgres`, `dbt`, `python`, `Looker`).
+3. `attester` (**required** for attestation): `{ resource: <path-or-uri> }` pointing to deterministic verification code (no LLM).
+4. **Computation (§10.3)** via one of two mechanisms:
+   - **Inline**: First fenced code block inside an ATX `Computation` heading section (e.g. `# Computation` or `## Computation`).
+   - **File**: `computation: <path>` frontmatter path field (§6.2) pointing to an existing file within the bundle root.
+5. Optional contract fields:
+   - `parameters`: List of `{ name: string, type: string, required?: boolean }` (`required` defaults to `false`).
+   - `executor`: `{ resource?: <path-or-uri>, receipt?: string[] }` declaring run instructions and expected receipt fields.
 
 ---
 
 ## Example Concept Document
 
-```markdown
+````markdown
 ---
 type: Attested Computation
-title: In-Memory Graph Index Benchmark
-description: Attestation ensuring concept graph traversal remains under 5ms for 1,000 nodes.
-status: active
+title: Revenue for fiscal year
+description: Recognized revenue for a fiscal year, per Finance's definition.
+tags: [finance, revenue]
+status: stable
+runtime: bigquery
+parameters:
+  - { name: year, type: integer, required: true }
 executor:
-  type: shell
-  run: pnpm test tests/graph.test.ts
-receipt:
-  format: json
+  resource: /references/skills/run-on-bq.md
+  receipt: [job_id, executed_sql, result]
 attester:
-  type: runtime
-  verify: exit 0
+  resource: /references/attesters/sql-equality.py
+generated: { by: reference_agent/gemini-2.5-pro, at: '2026-06-20T14:00:00Z' }
+verified: { by: 'human:ahormati', at: '2026-06-25T09:00:00Z' }
+stale_after: '2026-12-31T00:00:00Z'
 ---
 
-# In-Memory Graph Index Benchmark
+# Computation
 
-This document attests to the runtime performance benchmarks of the OKF in-memory graph indexer.
-
-## Execution Requirements
-
-Running `okf attest docs/concepts/graph-benchmark.md` verifies that the test suite runs and completes successfully.
+```sql
+SELECT SUM(amount) AS revenue
+FROM finance.recognized_revenue
+WHERE fiscal_year = @year
 ```
+````
 
 ---
 
@@ -61,7 +64,7 @@ Running `okf attest docs/concepts/graph-benchmark.md` verifies that the test sui
 Execute `okf attest`:
 
 ```bash
-okf attest docs/concepts/graph-benchmark.md
+okf attest computations/revenue.md
 ```
 
-The CLI inspects the frontmatter contract, validates the executor specification, and outputs the verification status.
+The CLI verifies `runtime`, `attester.resource`, and the inline or file-backed computation, and surfaces a staleness warning if `now >= stale_after`.
