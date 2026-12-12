@@ -63,7 +63,7 @@ describe('Security & Architecture Audit Verification', () => {
       expect(dataRows[0]).toContain('\\| Injected Log Row \\|');
     });
 
-    it('sanitizes Markdown table cells in generateIndexMarkdown', () => {
+    it('sanitizes Markdown list entries in generateIndexMarkdown (§8)', () => {
       const markdown = generateIndexMarkdown({
         subdirs: ['sub|dir\nbreak'],
         concepts: [
@@ -80,14 +80,14 @@ describe('Security & Architecture Audit Verification', () => {
         ],
       });
 
-      expect(markdown).toContain('[Concept \\| Break Row]');
+      expect(markdown).toContain('[Concept \\| Break Row](concept-1.md)');
       expect(markdown).toContain('Desc with \\| pipe and newline');
-      expect(markdown).toContain('[sub\\|dir break/]');
-      // Ensure all rows have correct table pipe structure
-      const tableLines = markdown
+      expect(markdown).toContain('* [sub\\|dir break](sub%7Cdir%20break/)');
+      // Ensure each bullet item stays on a single line (no newline injection)
+      const bulletLines = markdown
         .split('\n')
-        .filter((l) => l.startsWith('| ['));
-      expect(tableLines).toHaveLength(1);
+        .filter((l) => l.startsWith('* '));
+      expect(bulletLines).toHaveLength(2);
     });
   });
 

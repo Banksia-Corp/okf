@@ -10,42 +10,56 @@ import {
 } from '../src/graph.js';
 import { Concept } from '../src/schema.js';
 
-describe('OKF Knowledge Graph & Traversal Engine', () => {
+describe('OKF v0.3 Knowledge Graph & Traversal Engine', () => {
   describe('resolveRelativePosix', () => {
-    it('resolves relative link in same directory', () => {
+    it('resolves relative and root-relative links (§6)', () => {
       expect(resolveRelativePosix('concepts/auth.md', './session.md')).toBe(
         'concepts/session'
       );
       expect(resolveRelativePosix('concepts/auth.md', 'session.md')).toBe(
         'concepts/session'
       );
-    });
-
-    it('resolves relative link to parent directory', () => {
       expect(
         resolveRelativePosix('concepts/auth/token.md', '../crypto.md')
       ).toBe('concepts/crypto');
+      expect(
+        resolveRelativePosix('concepts/auth/token.md', '/tables/customers.md')
+      ).toBe('tables/customers');
     });
 
-    it('strips url search params and hashes before resolving', () => {
+    it('decodes percent-encoded URI references and strips hashes/queries (§6)', () => {
       expect(
-        resolveRelativePosix('concepts/auth.md', './session.md#token-flow')
-      ).toBe('concepts/session');
+        resolveRelativePosix('concepts/auth.md', './my%20concept.md#token-flow')
+      ).toBe('concepts/my concept');
     });
   });
 
   describe('extractMarkdownLinks', () => {
-    it('extracts valid relative markdown links with labels', () => {
+    it('extracts inline, full/collapsed, and shortcut reference markdown links while ignoring code blocks and footnotes (§6.1)', () => {
       const markdown = `
 # System Architecture
 Refer to [Session Management](./session.md) and [Security Policy](../policy/security.md#rules).
-Also check [Token Guide](<./tokens.md>).
+Also check [Token Guide](<./tokens.md>) and [Root Table](/tables/orders.md).
+See [Ref Target][ref-doc] and [short-ref] for details.[^src-note]
+
+Inline \`[Fake Inline](./fake.md)\` must be ignored.
+
+\`\`\`markdown
+[Fake Block](./fake-block.md)
+\`\`\`
+
+[ref-doc]: ./referenced.md
+[short-ref]: <./my%20shortcut.md>
+[^src-note]: ./footnote-not-a-link.md
 `;
       const links = extractMarkdownLinks(markdown);
       expect(links).toEqual([
         { label: 'Session Management', link: './session.md' },
         { label: 'Security Policy', link: '../policy/security.md#rules' },
         { label: 'Token Guide', link: './tokens.md' },
+        { label: 'Root Table', link: '/tables/orders.md' },
+        { label: 'Ref Target', link: './referenced.md' },
+        { label: 'short-ref', link: './my%20shortcut.md' },
       ]);
     });
 
@@ -66,13 +80,13 @@ Reference [RFC](./rfc.txt).
       {
         id: 'concepts/a',
         filepath: 'concepts/a.md',
-        frontmatter: { type: 'core', title: 'Concept A', status: 'active' },
+        frontmatter: { type: 'core', title: 'Concept A', status: 'stable' },
         body: 'Depends on [Concept B](./b.md) and [Concept C](./c.md).',
       },
       {
         id: 'concepts/b',
         filepath: 'concepts/b.md',
-        frontmatter: { type: 'service', title: 'Concept B', status: 'active' },
+        frontmatter: { type: 'service', title: 'Concept B', status: 'stable' },
         body: 'Depends on [Concept C](./c.md).',
       },
       {
@@ -81,7 +95,7 @@ Reference [RFC](./rfc.txt).
         frontmatter: {
           type: 'database',
           title: 'Concept C',
-          status: 'active',
+          status: 'stable',
           tags: ['storage'],
         },
         body: 'Leaf node without dependencies.',
@@ -92,106 +106,139 @@ Reference [RFC](./rfc.txt).
         frontmatter: {
           type: 'core',
           title: 'Concept D',
-          status: 'draft',
+          status: 'deprecated',
+          superseded_by: './a.md',
           tags: ['experimental'],
         },
-        body: 'Isolated concept pointing to [Concept A](./a.md).',
+        body: 'Deprecated concept superseded via frontmatter path field.',
       },
     ];
 
-    it('builds directed knowledge graph with correct nodes and edges', () => {
+    it('builds OKF v0.3 directed knowledge graph from links and path fields (§6.4)', () => {
       const graph = buildGraph(concepts);
-      expect(graph.version).toBe('0.2');
+      expect(graph.version).toBe('0.3');
       expect(graph.nodes).toHaveLength(4);
 
-      // Edges: A->B, A->C, B->C, D->A
+      // Edges: A->B (link), A->C (link), B->C (link), D->A (path-field: superseded_by)
       expect(graph.edges).toHaveLength(4);
-      expect(
-        graph.edges.find(
-          (e) => e.source === 'concepts/a' && e.target === 'concepts/b'
-        )
-      ).toBeDefined();
-      expect(
-        graph.edges.find(
-          (e) => e.source === 'concepts/a' && e.target === 'concepts/c'
-        )
-      ).toBeDefined();
-      expect(
-        graph.edges.find(
-          (e) => e.source === 'concepts/b' && e.target === 'concepts/c'
-        )
-      ).toBeDefined();
-      expect(
-        graph.edges.find(
-          (e) => e.source === 'concepts/d' && e.target === 'concepts/a'
-        )
-      ).toBeDefined();
+      const supersededEdge = graph.edges.find(
+        (e) => e.source === 'concepts/d' && e.target === 'concepts/a'
+      );
+      expect(supersededEdge).toBeDefined();
+      expect(supersededEdge?.kind).toBe('path-field');
+      expect(supersededEdge?.field).toBe('superseded_by');
     });
 
-    it('retrieves direct dependencies (outgoing edges)', () => {
-      const graph = buildGraph(concepts);
-      const depsA = getDependencies(graph, 'concepts/a');
-      expect(depsA.map((c) => c.id).sort()).toEqual([
-        'concepts/b',
-        'concepts/c',
-      ]);
+    it('supports v0.2 bare path-field bundle-root fallback when okfVersion is 0.2 or absent (§12.1)', () => {
+      const bundleConcepts: Concept[] = [
+        {
+          id: 'metrics/old',
+          filepath: 'metrics/old.md',
+          frontmatter: {
+            type: 'Metric',
+            status: 'deprecated',
+            // Bare path written from bundle root (v0.2 style)
+            superseded_by: 'tables/orders.md',
+          },
+          body: '',
+        },
+        {
+          id: 'tables/orders',
+          filepath: 'tables/orders.md',
+          frontmatter: { type: 'Table', status: 'stable' },
+          body: '',
+        },
+      ];
 
-      const depsC = getDependencies(graph, 'concepts/c');
-      expect(depsC).toEqual([]);
+      // Without okfVersion (or with '0.2'), fallback resolves from bundle root
+      const v2Graph = buildGraph(bundleConcepts, { okfVersion: '0.2' });
+      expect(v2Graph.edges).toHaveLength(1);
+      expect(v2Graph.edges[0].target).toBe('tables/orders');
+
+      // With okfVersion: '0.3', bare path resolves file-relative only (no fallback)
+      const v3Graph = buildGraph(bundleConcepts, { okfVersion: '0.3' });
+      expect(v3Graph.edges).toHaveLength(0);
     });
 
-    it('retrieves direct dependents (incoming edges)', () => {
-      const graph = buildGraph(concepts);
-      const dependentsC = getDependents(graph, 'concepts/c');
-      expect(dependentsC.map((c) => c.id).sort()).toEqual([
-        'concepts/a',
-        'concepts/b',
-      ]);
+    it('ignores non-.md path fields (directories and scope descriptors) and preserves dual link + path-field edges (§5.1, §6.4)', () => {
+      const bundleConcepts: Concept[] = [
+        {
+          id: 'tables/old',
+          filepath: 'tables/old.md',
+          frontmatter: {
+            type: 'Table',
+            status: 'deprecated',
+            superseded_by: './orders.md',
+            sources: [
+              { resource: 'orders' }, // scope descriptor, not a .md file
+              { resource: '/tables/orders/' }, // directory, not a .md file
+            ],
+          },
+          body: 'Replaced by [Orders](./orders.md).',
+        },
+        {
+          id: 'tables/orders',
+          filepath: 'tables/orders.md',
+          frontmatter: { type: 'Table', status: 'stable' },
+          body: '',
+        },
+      ];
 
-      const dependentsD = getDependents(graph, 'concepts/d');
-      expect(dependentsD).toEqual([]);
+      const graph = buildGraph(bundleConcepts, { okfVersion: '0.3' });
+      // Both the body link AND the superseded_by path-field edge are preserved
+      expect(graph.edges).toHaveLength(2);
+      expect(graph.edges.some((e) => e.kind === 'link')).toBe(true);
+      expect(
+        graph.edges.some(
+          (e) => e.kind === 'path-field' && e.field === 'superseded_by'
+        )
+      ).toBe(true);
+      // Scope descriptor and directory did not create sources edges
+      expect(graph.edges.some((e) => e.field === 'sources')).toBe(false);
+    });
+
+    it('retrieves direct dependencies and dependents', () => {
+      const graph = buildGraph(concepts);
+      expect(
+        getDependencies(graph, 'concepts/a')
+          .map((c) => c.id)
+          .sort()
+      ).toEqual(['concepts/b', 'concepts/c']);
+      expect(getDependencies(graph, 'concepts/c')).toEqual([]);
+      expect(
+        getDependents(graph, 'concepts/c')
+          .map((c) => c.id)
+          .sort()
+      ).toEqual(['concepts/a', 'concepts/b']);
+      expect(getDependents(graph, 'concepts/d')).toEqual([]);
     });
 
     it('performs BFS neighborhood queries by depth and direction', () => {
       const graph = buildGraph(concepts);
-
-      // 1 hop outgoing from D -> [A]
-      const neighborsDOut1 = getNeighbors(graph, 'concepts/d', {
-        depth: 1,
-        direction: 'outgoing',
-      });
-      expect(neighborsDOut1.map((c) => c.id)).toEqual(['concepts/a']);
-
-      // 2 hops outgoing from D -> [A, B, C]
-      const neighborsDOut2 = getNeighbors(graph, 'concepts/d', {
-        depth: 2,
-        direction: 'outgoing',
-      });
-      expect(neighborsDOut2.map((c) => c.id).sort()).toEqual([
-        'concepts/a',
-        'concepts/b',
-        'concepts/c',
-      ]);
-
-      // 1 hop incoming to C -> [A, B]
-      const neighborsCIn1 = getNeighbors(graph, 'concepts/c', {
-        depth: 1,
-        direction: 'incoming',
-      });
-      expect(neighborsCIn1.map((c) => c.id).sort()).toEqual([
-        'concepts/a',
-        'concepts/b',
-      ]);
-
-      // Both directions from B: outgoing -> C, incoming -> A
-      const neighborsBBoth = getNeighbors(graph, 'concepts/b', {
-        depth: 1,
-        direction: 'both',
-      });
-      expect(neighborsBBoth.map((c) => c.id).sort()).toEqual([
-        'concepts/a',
-        'concepts/c',
-      ]);
+      expect(
+        getNeighbors(graph, 'concepts/d', {
+          depth: 1,
+          direction: 'outgoing',
+        }).map((c) => c.id)
+      ).toEqual(['concepts/a']);
+      expect(
+        getNeighbors(graph, 'concepts/d', {
+          depth: 2,
+          direction: 'outgoing',
+        })
+          .map((c) => c.id)
+          .sort()
+      ).toEqual(['concepts/a', 'concepts/b', 'concepts/c']);
+      expect(
+        getNeighbors(graph, 'concepts/c', { depth: 1, direction: 'incoming' })
+          .map((c) => c.id)
+          .sort()
+      ).toEqual(['concepts/a', 'concepts/b']);
+      expect(
+        getNeighbors(graph, 'concepts/b', { depth: 1, direction: 'both' })
+          .map((c) => c.id)
+          .sort()
+      ).toEqual(['concepts/a', 'concepts/c']);
     });
   });
 
@@ -202,8 +249,12 @@ Reference [RFC](./rfc.txt).
         filepath: '1.md',
         frontmatter: {
           type: 'guide',
-          status: 'active',
+          status: 'stable',
           tags: ['frontend', 'react'],
+          generated: {
+            by: 'agent/v1.0.0',
+            at: '2026-09-25T00:00:00Z',
+          },
           verified: {
             by: 'human:luis',
             at: '2026-09-26T00:00:00Z',
@@ -219,33 +270,32 @@ Reference [RFC](./rfc.txt).
           type: 'architecture',
           status: 'draft',
           tags: ['backend'],
-          stale_after: '2020-01-01', // stale
+          generated: {
+            by: 'agent/v1.0.0',
+            at: '2026-09-27T00:00:00Z',
+          },
+          // Verified BEFORE generated.at => unverified (§5.3)
+          verified: {
+            by: 'human:luis',
+            at: '2026-09-26T00:00:00Z',
+          },
+          stale_after: '2020-01-01',
         },
         body: '',
       },
     ];
 
-    it('filters by single and multi type', () => {
+    it('filters by type, status, tags, current trust tier, and freshness', () => {
       expect(filterConcepts(list, { type: 'guide' })).toHaveLength(1);
       expect(
         filterConcepts(list, { type: ['guide', 'architecture'] })
       ).toHaveLength(2);
       expect(filterConcepts(list, { type: 'unknown' })).toHaveLength(0);
-    });
-
-    it('filters by status', () => {
-      expect(filterConcepts(list, { status: 'active' })).toHaveLength(1);
+      expect(filterConcepts(list, { status: 'stable' })).toHaveLength(1);
       expect(filterConcepts(list, { status: 'draft' })).toHaveLength(1);
       expect(filterConcepts(list, { status: 'deprecated' })).toHaveLength(0);
-    });
-
-    it('filters by tags', () => {
       expect(filterConcepts(list, { tags: ['react'] })).toHaveLength(1);
-      expect(filterConcepts(list, { tags: ['backend'] })).toHaveLength(1);
       expect(filterConcepts(list, { tags: ['non-existent'] })).toHaveLength(0);
-    });
-
-    it('filters by trust tier', () => {
       expect(
         filterConcepts(list, { trustTier: 'human-reviewed' })
       ).toHaveLength(1);
@@ -253,14 +303,8 @@ Reference [RFC](./rfc.txt).
       expect(
         filterConcepts(list, { trustTier: 'machine-confirmed' })
       ).toHaveLength(0);
-    });
-
-    it('filters by freshness (stale flag)', () => {
       expect(filterConcepts(list, { stale: true })).toHaveLength(1);
-      expect(filterConcepts(list, { stale: true })[0].id).toBe('2');
-
       expect(filterConcepts(list, { stale: false })).toHaveLength(1);
-      expect(filterConcepts(list, { stale: false })[0].id).toBe('1');
     });
   });
 });

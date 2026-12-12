@@ -86,7 +86,7 @@ Original.
     expect(overwritten.frontmatter.title).toBe('Forced Overwrite');
   });
 
-  it('lists all valid concepts recursively and calls onError for broken files', async () => {
+  it('lists all valid concepts recursively, skips non-concept .md files via onSkip, and calls onError for malformed concepts (§3.2)', async () => {
     const repo = new InMemoryRepository({
       'valid-root.md': `---
 type: concept
@@ -100,15 +100,23 @@ title: Nested Concept
 ---
 Valid
 `,
+      'docs/README.md': `# Readme
+Not a concept (no frontmatter).
+`,
       'docs/invalid.md': `---
-status: active
+type: [unclosed list
 ---
-Missing type
+Malformed YAML
 `,
     });
 
     const onErrorSpy = vi.fn();
-    const client = new Client({ repository: repo, onError: onErrorSpy });
+    const onSkipSpy = vi.fn();
+    const client = new Client({
+      repository: repo,
+      onError: onErrorSpy,
+      onSkip: onSkipSpy,
+    });
 
     const concepts = await client.listAllConcepts();
     expect(concepts).toHaveLength(2);
@@ -117,6 +125,11 @@ Missing type
       'valid-root',
     ]);
 
+    expect(onSkipSpy).toHaveBeenCalledTimes(1);
+    expect(onSkipSpy).toHaveBeenCalledWith(
+      'docs/README.md',
+      expect.any(String)
+    );
     expect(onErrorSpy).toHaveBeenCalledTimes(1);
     expect(onErrorSpy).toHaveBeenCalledWith(
       'docs/invalid.md',
@@ -191,7 +204,7 @@ Leaf
       'a.md': `---
 type: architecture
 title: Arch A
-status: active
+status: stable
 ---
 Content
 `,
@@ -205,11 +218,25 @@ Content
     });
 
     const client = new Client({ repository: repo });
-    const activeArch = await client.findConcepts({
+    const stableArch = await client.findConcepts({
       type: 'architecture',
-      status: 'active',
+      status: 'stable',
     });
-    expect(activeArch).toHaveLength(1);
-    expect(activeArch[0].id).toBe('a');
+    expect(stableArch).toHaveLength(1);
+    expect(stableArch[0].id).toBe('a');
+  });
+
+  it('auto-detects okf_version from bundle-root index.md in buildGraph (§8.1, §12.1)', async () => {
+    const repo = new InMemoryRepository({
+      'index.md': '---\nokf_version: "0.3"\n---\n# Bundle\n',
+      'metrics/old.md':
+        '---\ntype: Metric\nstatus: deprecated\nsuperseded_by: tables/orders.md\n---\nOld\n',
+      'tables/orders.md': '---\ntype: Table\n---\nOrders\n',
+    });
+
+    const client = new Client({ repository: repo });
+    const graph = await client.buildGraph();
+    // okf_version: "0.3" disables v0.2 bare-path bundle-root fallback
+    expect(graph.edges).toHaveLength(0);
   });
 });

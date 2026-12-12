@@ -1,5 +1,5 @@
 /**
- * @fileoverview High-level client API orchestrating OKF concept lifecycle, querying, and graph traversal.
+ * @fileoverview High-level client API orchestrating OKF v0.3 concept lifecycle, querying, and graph traversal.
  *
  * The {@link Client} class integrates repositories, parsers, error handlers, and graph engines
  * into an ergonomic interface for reading, authoring, querying, and linking knowledge concepts.
@@ -7,42 +7,48 @@
  * @packageDocumentation
  */
 
+import matter from '@11ty/gray-matter';
 import {
+  BundleMetadataSchema,
   Concept,
+  ConceptStatus,
   Frontmatter,
   FrontmatterSchema,
-  normalizeVerified,
 } from './schema.js';
+import type { ConceptFilter } from './filter.js';
+import { filterConcepts } from './filter.js';
 import { Parser, GrayMatterParser } from './parser.js';
-import { Repository, ConceptFilter } from './repository.js';
+import type { Repository } from './repository.js';
 import {
+  BuildGraphOptions,
   KnowledgeGraph,
   buildGraph,
   getDependencies,
   getDependents,
   getNeighbors,
-  filterConcepts,
 } from './graph.js';
 
 /**
- * Options supplied when creating a new OKF concept document via {@link Client.createConcept}.
+ * Options supplied when creating a new OKF v0.3 concept document via {@link Client.createConcept}.
  */
 export interface CreateConceptOptions {
   /** Relative file path for the new concept markdown document (e.g. `'concepts/auth.md'`). */
   filepath: string;
   /** Human-readable title of the concept document. */
   title: string;
-  /** OKF concept type (e.g. `'concept'`, `'architecture'`). Defaults to `'concept'`. */
+  /** OKF concept type (e.g. `'concept'`, `'Metric'`, `'Attested Computation'`). Defaults to `'concept'`. */
   type?: string;
   /** Optional summary description of the concept. */
   description?: string;
   /** Optional list of categorization tags. */
   tags?: string[];
-  /** Lifecycle status of the concept. Defaults to `'active'`. */
-  status?: 'active' | 'draft' | 'deprecated' | 'archived';
-  /** Optional stale expiration calendar date (YYYY-MM-DD) or ISO timestamp. */
+  /** Lifecycle status of the concept (`'draft' | 'stable' | 'deprecated'`). Defaults to `'stable'`. */
+  status?: ConceptStatus;
+  /** Optional replacement concept path when `status: 'deprecated'` (§5.4). */
+  superseded_by?: string;
+  /** Optional stale expiration RFC 3339 date-time or `YYYY-MM-DD` date (§5.5). */
   stale_after?: string;
-  /** Optional canonical resource URI or URN identifier. */
+  /** Optional canonical resource URI or in-bundle path (§6.2). */
   resource?: string;
   /** Optional body content markdown. If omitted, a default `# <title>` heading is generated. */
   body?: string;
@@ -58,45 +64,37 @@ export interface Config {
   repository: Repository;
   /** Optional frontmatter parser implementation. Defaults to {@link GrayMatterParser}. */
   parser?: Parser;
-  /** Optional error callback invoked when non-fatal errors occur during batch indexing or traversal. */
+  /** Optional error callback invoked when malformed concepts fail parsing during batch traversal. */
   onError?: (path: string, error: unknown) => void;
+  /** Optional callback invoked when non-concept `.md` files (missing frontmatter or `type`, §3.2) are skipped. */
+  onSkip?: (path: string, reason: string) => void;
 }
 
 /**
- * Primary high-level interface for interacting with an OKF knowledge repository.
+ * Primary high-level interface for interacting with an OKF v0.3 knowledge repository.
  */
 export class Client {
-  /** Configured storage repository backend. */
   readonly repository: Repository;
-  /** Configured frontmatter parser. */
   readonly parser: Parser;
-  /** Optional error callback handler. */
   readonly onError?: (path: string, error: unknown) => void;
+  readonly onSkip?: (path: string, reason: string) => void;
+  private readonly _hasCustomParser: boolean;
   private readonly _graphCache = new Map<string, KnowledgeGraph>();
 
   /**
-   * Initializes a new OKF Client.
+   * Initializes a new OKF {@link Client}.
    *
    * @param config - Configuration settings and backend services.
-   *
-   * @example
-   * ```ts
-   * import { Client, InMemoryRepository } from '@banksia/okf';
-   *
-   * const client = new Client({
-   *   repository: new InMemoryRepository(),
-   * });
-   * ```
    */
   constructor(config: Config) {
     this.repository = config.repository;
+    this._hasCustomParser = config.parser !== undefined;
     this.parser = config.parser ?? new GrayMatterParser();
     this.onError = config.onError;
+    this.onSkip = config.onSkip;
   }
 
-  /**
-   * Clears the internal in-memory cache of constructed knowledge graphs.
-   */
+  /** Clears the internal in-memory cache of constructed knowledge graphs. */
   clearCache(): void {
     this._graphCache.clear();
   }
@@ -107,12 +105,6 @@ export class Client {
    * @param path - Relative file path to the concept document.
    * @returns A promise resolving to the validated {@link Concept}.
    * @throws Error if the document cannot be found or fails schema validation.
-   *
-   * @example
-   * ```ts
-   * const concept = await client.getConcept('concepts/overview.md');
-   * console.log(concept.frontmatter.title);
-   * ```
    */
   async getConcept(path: string): Promise<Concept> {
     const content = await this.repository.readConcept(path);
@@ -126,8 +118,7 @@ export class Client {
   }
 
   /**
-   * Serializes and writes an existing {@link Concept} object back to the repository.
-   * Automatically invalidates cached graphs.
+   * Serializes and writes an existing {@link Concept} back to the repository, invalidating graph cache.
    *
    * @param concept - The concept object to persist.
    */
@@ -138,21 +129,11 @@ export class Client {
   }
 
   /**
-   * Creates, validates, and persists a brand new concept document.
+   * Creates, validates, and persists a new concept document.
    *
    * @param options - Concept creation parameters.
-   * @returns A promise resolving to the newly created and stored {@link Concept}.
-   * @throws Error if the file already exists and `force` is not set, or if frontmatter validation fails.
-   *
-   * @example
-   * ```ts
-   * const newConcept = await client.createConcept({
-   *   filepath: 'concepts/indexing.md',
-   *   title: 'Automated Indexing',
-   *   type: 'concept',
-   *   tags: ['search', 'graph'],
-   * });
-   * ```
+   * @returns A promise resolving to the newly created {@link Concept}.
+   * @throws Error if the file exists (without `force`) or frontmatter validation fails.
    */
   async createConcept(options: CreateConceptOptions): Promise<Concept> {
     const exists = await this.repository.exists(options.filepath);
@@ -174,6 +155,9 @@ export class Client {
     if (options.status !== undefined) {
       rawFrontmatter.status = options.status;
     }
+    if (options.superseded_by !== undefined) {
+      rawFrontmatter.superseded_by = options.superseded_by;
+    }
     if (options.stale_after !== undefined) {
       rawFrontmatter.stale_after = options.stale_after;
     }
@@ -192,10 +176,6 @@ export class Client {
     }
 
     const frontmatter: Frontmatter = { ...validation.data };
-    if (frontmatter.verified !== undefined) {
-      frontmatter.verified = normalizeVerified(frontmatter.verified);
-    }
-
     const body =
       options.body !== undefined
         ? options.body
@@ -221,9 +201,10 @@ export class Client {
   /**
    * Recursively traverses and collects all valid OKF concept documents within an optional subpath.
    *
-   * Non-concept files or files with invalid schemas are skipped, triggering {@link onError} if configured.
+   * Per §3.2, `.md` files without frontmatter or without `type` are skipped via {@link onSkip}
+   * without invoking {@link onError}. Malformed concept documents invoke {@link onError}.
    *
-   * @param subpath - Starting subpath or directory to scope the recursive traversal.
+   * @param subpath - Optional directory subpath to scope traversal.
    * @returns Array of valid {@link Concept} objects.
    */
   async listAllConcepts(subpath?: string): Promise<Concept[]> {
@@ -252,11 +233,25 @@ export class Client {
     const concepts: Concept[] = [];
     for (const p of paths) {
       try {
-        const c = await this.getConcept(p);
-        concepts.push(c);
+        const content = await this.repository.readConcept(p);
+        const res = this.parser.parse(content, p);
+        if (res.valid && res.concept) {
+          concepts.push(res.concept);
+        } else if (res.isConcept === false) {
+          this.onSkip?.(
+            p,
+            res.errors?.join(', ') || 'Not an OKF concept (missing type)'
+          );
+        } else {
+          this.onError?.(
+            p,
+            new Error(
+              `Invalid OKF concept at ${p}: ${res.errors?.join(', ') || 'Unknown parsing error'}`
+            )
+          );
+        }
       } catch (err) {
         this.onError?.(p, err);
-        // Skip non-concept or invalid markdown files
       }
     }
     return concepts;
@@ -264,16 +259,11 @@ export class Client {
 
   /**
    * Queries concepts matching the provided {@link ConceptFilter}.
-   * Delegates to `queryConcepts` on the repository if implemented, otherwise performs client-side filtering.
+   * Delegates to `repository.queryConcepts` when no subpath or custom parser/callbacks are configured.
    *
    * @param filter - Concept criteria filter.
    * @param subpath - Optional directory subpath to scope search.
    * @returns Array of matching {@link Concept} objects.
-   *
-   * @example
-   * ```ts
-   * const deprecatedConcepts = await client.findConcepts({ status: 'deprecated' });
-   * ```
    */
   async findConcepts(
     filter: ConceptFilter,
@@ -281,6 +271,9 @@ export class Client {
   ): Promise<Concept[]> {
     if (
       !subpath &&
+      !this._hasCustomParser &&
+      !this.onError &&
+      !this.onSkip &&
       'queryConcepts' in this.repository &&
       typeof (this.repository as { queryConcepts?: unknown }).queryConcepts ===
         'function'
@@ -296,28 +289,47 @@ export class Client {
   }
 
   /**
+   * Reads `okf_version` from bundle-root `index.md` frontmatter if present (§8.1).
+   */
+  private async detectBundleOkfVersion(): Promise<string | undefined> {
+    try {
+      if (!(await this.repository.exists('index.md'))) return undefined;
+      const raw = await this.repository.readConcept('index.md');
+      if (!/^---[ \t]*\r?\n/.test(raw)) return undefined;
+      const parsed = matter(raw);
+      const res = BundleMetadataSchema.safeParse(parsed.data);
+      return res.success ? res.data.okf_version : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Constructs (or retrieves from cache) the directed {@link KnowledgeGraph} of all concepts in `subpath`.
+   * Automatically reads `okf_version` from root `index.md` (§8.1, §12.1) when `options.okfVersion` is omitted.
    *
    * @param subpath - Optional directory path scope.
-   * @param options - Options; set `reload: true` to bypass and refresh cache.
+   * @param options - Options controlling cache reload and explicit `okfVersion`.
    * @returns A promise resolving to the {@link KnowledgeGraph}.
    */
   async buildGraph(
     subpath?: string,
-    options?: { reload?: boolean }
+    options?: { reload?: boolean } & BuildGraphOptions
   ): Promise<KnowledgeGraph> {
-    const cacheKey = subpath ?? '';
+    const okfVersion =
+      options?.okfVersion ?? (await this.detectBundleOkfVersion());
+    const cacheKey = `${subpath ?? ''}::${okfVersion ?? ''}`;
     if (!options?.reload && this._graphCache.has(cacheKey)) {
       return this._graphCache.get(cacheKey)!;
     }
     const all = await this.listAllConcepts(subpath);
-    const graph = buildGraph(all);
+    const graph = buildGraph(all, { okfVersion });
     this._graphCache.set(cacheKey, graph);
     return graph;
   }
 
   /**
-   * Finds all concept documents that the specified concept links to directly.
+   * Finds all concept documents that the specified concept references directly.
    *
    * @param conceptId - Source concept ID.
    * @param subpath - Optional scope subpath.
@@ -334,12 +346,12 @@ export class Client {
   }
 
   /**
-   * Finds all concept documents that link directly to the specified concept.
+   * Finds all concept documents that reference the specified concept directly.
    *
    * @param conceptId - Target concept ID.
    * @param subpath - Optional scope subpath.
    * @param graph - Optional precomputed knowledge graph.
-   * @returns Array of dependent consumer {@link Concept} objects.
+   * @returns Array of dependent {@link Concept} objects.
    */
   async getDependents(
     conceptId: string,

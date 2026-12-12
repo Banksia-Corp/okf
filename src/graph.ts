@@ -1,14 +1,19 @@
 /**
- * @fileoverview Universal knowledge graph construction, traversal, and dependency resolution.
+ * @fileoverview Universal knowledge graph construction, traversal, and dependency resolution (OKF v0.3).
  *
- * Implements directed graph modeling of OKF concepts, extracting cross-document markdown links,
- * determining upstream/downstream dependencies, and executing multi-hop neighborhood queries.
+ * Implements directed graph modeling of OKF concepts, extracting cross-document Markdown links
+ * (inline and reference-style, §6.1) and frontmatter path fields (§6.2, §6.4), determining
+ * upstream/downstream dependencies, and executing multi-hop neighborhood queries.
  *
  * @packageDocumentation
  */
 
-import { Concept, deriveTrustTier, isFresh } from './schema.js';
-import { ConceptFilter } from './repository.js';
+import type { Concept } from './schema.js';
+import type { ConceptFilter } from './filter.js';
+import { filterConcepts } from './filter.js';
+
+export type { ConceptFilter };
+export { filterConcepts };
 
 /**
  * Directed edge connecting two concepts within a {@link KnowledgeGraph}.
@@ -16,42 +21,49 @@ import { ConceptFilter } from './repository.js';
 export interface GraphEdge {
   /** Unique edge identifier formatted as `<sourceId>-><targetId>`. */
   id: string;
-  /** Concept ID of the originating document containing the markdown link. */
+  /** Concept ID of the originating document. */
   source: string;
   /** Concept ID of the targeted referenced document. */
   target: string;
-  /** Optional link text or anchor label from the markdown link syntax `[label](target.md)`. */
+  /** Optional link text or field descriptor label. */
   label?: string;
+  /** Origin of the edge: a Markdown body link (§6.1) or a frontmatter path field (§6.4). */
+  kind?: 'link' | 'path-field';
+  /** Frontmatter field name when `kind === 'path-field'` (e.g. `'superseded_by'`, `'sources'`). */
+  field?: string;
 }
 
 /**
- * OKF v0.2 Knowledge Graph containing indexed concept nodes and directed connection edges.
+ * OKF v0.3 Knowledge Graph containing indexed concept nodes and directed connection edges.
  */
 export interface KnowledgeGraph {
   /** Specification version indicator. */
-  version: '0.2';
+  version: '0.3';
   /** Array of concept nodes in the graph. */
   nodes: Concept[];
   /** Array of directed edges representing references between concepts. */
   edges: GraphEdge[];
 }
 
-export type { ConceptFilter };
+/**
+ * Options controlling graph construction and path-field resolution (§6.2, §12.1).
+ */
+export interface BuildGraphOptions {
+  /**
+   * Declared bundle `okf_version` (from bundle-root `index.md`).
+   * When absent or `<= '0.2'`, bare path fields fall back to bundle-root resolution (§12.1).
+   */
+  okfVersion?: string;
+}
 
 /**
- * Resolves a relative markdown link target against a source document's filepath using POSIX semantics.
+ * Resolves a relative or root-relative link target against a source document's filepath using POSIX semantics (§6).
  *
- * Automatically strips trailing `.md` extensions for canonical concept IDs.
+ * Decodes percent-encoded URI references and strips trailing `.md` extensions for canonical concept IDs.
  *
  * @param fromFile - Source document path (e.g. `'concepts/network/tcp.md'`).
- * @param targetLink - Relative target link from markdown (e.g. `'../protocols/ip.md'`).
+ * @param targetLink - Relative or root-relative target link (e.g. `'../protocols/ip.md'`, `'/tables/orders.md'`).
  * @returns Resolved canonical concept ID (e.g. `'concepts/protocols/ip'`).
- *
- * @example
- * ```ts
- * resolveRelativePosix('guides/intro.md', './advanced.md');
- * // 'guides/advanced'
- * ```
  */
 export function resolveRelativePosix(
   fromFile: string,
@@ -62,7 +74,12 @@ export function resolveRelativePosix(
   fromDirParts.pop(); // remove file name
 
   const cleanTarget = targetLink.replace(/\\/g, '/');
-  const targetPathOnly = cleanTarget.split(/[?#]/)[0];
+  let targetPathOnly = cleanTarget.split(/[?#]/)[0];
+  try {
+    targetPathOnly = decodeURIComponent(targetPathOnly);
+  } catch {
+    // Keep raw target if percent-encoding is malformed
+  }
   const targetParts = targetPathOnly.split('/');
 
   if (targetPathOnly.startsWith('/')) {
@@ -90,66 +107,175 @@ export function resolveRelativePosix(
 }
 
 /**
- * Extracts all relative markdown links (`[label](path.md)`) from a document body string.
+ * Checks whether a target string has an external URI scheme (e.g. `https:`, `mailto:`) or protocol-relative prefix.
+ */
+function isExternalUri(target: string): boolean {
+  return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target.trim());
+}
+
+/**
+ * Strips CommonMark fenced code blocks and inline code spans so example links inside code
+ * do not produce phantom graph edges (§6.1).
+ */
+function stripCodeFromMarkdown(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const out: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (inFence) {
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        inFence = false;
+      }
+      continue;
+    }
+
+    const backtickOpen = line.match(/^ {0,3}(`{3,})[^`]*$/);
+    const tildeOpen = !backtickOpen ? line.match(/^ {0,3}(~{3,})/) : null;
+    const openFence = backtickOpen?.[1] ?? tildeOpen?.[1];
+    if (openFence) {
+      inFence = true;
+      fenceChar = openFence[0];
+      fenceLen = openFence.length;
+      continue;
+    }
+
+    // Strip inline code spans (`...`) on non-fenced lines
+    out.push(line.replace(/`[^`\n]+`/g, ''));
+  }
+
+  return out.join('\n');
+}
+
+/**
+ * Extracts all in-bundle Markdown links (inline `[label](path.md)`, full/collapsed reference links
+ * `[label][ref]` / `[label][]`, and shortcut reference links `[ref]`) from a document body (§6.1).
  *
- * Ignores images (`![]()`), external URLs (`http://`, `https://`), and email links (`mailto:`).
+ * Ignores code blocks, inline code, images (`![]()`), footnote definitions (`[^id]:`),
+ * external URLs (`http://`, `https:`, `mailto:`), and non-`.md` targets.
  *
  * @param body - The markdown body text.
  * @returns Array of extracted `{ link, label }` records.
- *
- * @example
- * ```ts
- * extractMarkdownLinks('See [Architecture](./arch.md) and [RFC](https://ietf.org)');
- * // [{ link: './arch.md', label: 'Architecture' }]
- * ```
  */
 export function extractMarkdownLinks(
   body: string
 ): { link: string; label: string }[] {
-  const linkRegex = /(?<!!)(?:\[([^\]]+)\]\(([^)]+)\))/g;
+  const cleanedBody = stripCodeFromMarkdown(body);
   const matches: { link: string; label: string }[] = [];
-  let m: RegExpExecArray | null;
 
-  while ((m = linkRegex.exec(body)) !== null) {
-    const rawLabel = m[1];
-    const rawTarget = m[2].trim();
+  const pushIfValid = (rawLabel: string, rawTarget: string): void => {
+    const trimmed = rawTarget.trim();
     const unbracketed =
-      rawTarget.startsWith('<') && rawTarget.includes('>')
-        ? rawTarget.slice(1, rawTarget.indexOf('>')).trim()
-        : rawTarget;
+      trimmed.startsWith('<') && trimmed.includes('>')
+        ? trimmed.slice(1, trimmed.indexOf('>')).trim()
+        : trimmed;
     const targetUrl = unbracketed.split(/\s+/)[0];
 
-    if (
-      /^(?:[a-z]+:)?\/\//i.test(targetUrl) ||
-      targetUrl.startsWith('mailto:')
-    ) {
-      continue;
+    if (!targetUrl || isExternalUri(targetUrl)) {
+      return;
     }
 
     const pathOnly = targetUrl.split(/[?#]/)[0];
     if (!pathOnly.endsWith('.md')) {
-      continue;
+      return;
     }
 
     matches.push({ label: rawLabel.trim(), link: targetUrl });
+  };
+
+  // 1. Inline links: [label](target)
+  const inlineRegex = /(?<!!)\[([^\]]+)\]\(([^)]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = inlineRegex.exec(cleanedBody)) !== null) {
+    pushIfValid(m[1], m[2]);
+  }
+
+  // 2. Reference link definitions: [ref]: <target> or [ref]: target (excluding GFM footnotes [^id]:)
+  const refDefs = new Map<string, string>();
+  const refDefRegex = /^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]+(<[^>]+>|\S+)/gm;
+  while ((m = refDefRegex.exec(cleanedBody)) !== null) {
+    refDefs.set(m[1].trim().toLowerCase(), m[2]);
+  }
+
+  if (refDefs.size > 0) {
+    // 2a. Full / collapsed reference links: [label][ref] or [label][]
+    const refLinkRegex = /(?<!!)\[([^\]]+)\]\[([^\]]*)\]/g;
+    while ((m = refLinkRegex.exec(cleanedBody)) !== null) {
+      const label = m[1];
+      const refKey = (m[2] || label).trim().toLowerCase();
+      const target = refDefs.get(refKey);
+      if (target) {
+        pushIfValid(label, target);
+      }
+    }
+
+    // 2b. Shortcut reference links: [ref] not followed by (, [, or :
+    const bodyWithoutDefLines = cleanedBody.replace(
+      /^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]+(?:<[^>]+>|\S+).*$/gm,
+      ''
+    );
+    const shortcutRegex = /(?<![![\]])\[([^\]^][^\]]*)\](?![([:])/g;
+    while ((m = shortcutRegex.exec(bodyWithoutDefLines)) !== null) {
+      const label = m[1];
+      const target = refDefs.get(label.trim().toLowerCase());
+      if (target) {
+        pushIfValid(label, target);
+      }
+    }
   }
 
   return matches;
 }
 
 /**
- * Constructs a {@link KnowledgeGraph} from an array of concept documents by parsing inter-document markdown links.
+ * Extracts all frontmatter path fields (§6.2) from a concept for bundle graph edge construction (§6.4).
+ */
+function extractPathFields(
+  concept: Concept
+): { field: string; value: string }[] {
+  const fm = concept.frontmatter;
+  const fields: { field: string; value: string }[] = [];
+
+  const add = (field: string, val?: string): void => {
+    if (typeof val === 'string' && val.trim() !== '') {
+      fields.push({ field, value: val.trim() });
+    }
+  };
+
+  add('resource', fm.resource);
+  add('superseded_by', fm.superseded_by);
+  add('computation', fm.computation);
+  add('executor.resource', fm.executor?.resource);
+  add('attester.resource', fm.attester?.resource);
+
+  if (Array.isArray(fm.sources)) {
+    for (const src of fm.sources) {
+      add('sources', src.resource);
+    }
+  }
+
+  return fields;
+}
+
+/**
+ * Constructs a {@link KnowledgeGraph} (OKF v0.3) from an array of concept documents by parsing
+ * both inter-document Markdown links (§6.1) and frontmatter path fields (§6.2, §6.4).
  *
  * @param concepts - Array of concept documents to index into the graph.
+ * @param options - Optional graph construction settings (e.g. `okfVersion` for v0.2 fallback).
  * @returns A fully constructed {@link KnowledgeGraph}.
- *
- * @example
- * ```ts
- * const graph = buildGraph([conceptA, conceptB]);
- * console.log(`Graph contains ${graph.edges.length} edges`);
- * ```
  */
-export function buildGraph(concepts: Concept[]): KnowledgeGraph {
+export function buildGraph(
+  concepts: Concept[],
+  options?: BuildGraphOptions
+): KnowledgeGraph {
   const nodeMap = new Map<string, Concept>();
   for (const c of concepts) {
     nodeMap.set(c.id, c);
@@ -159,42 +285,91 @@ export function buildGraph(concepts: Concept[]): KnowledgeGraph {
     }
   }
 
+  const allowV2Fallback =
+    !options?.okfVersion ||
+    options.okfVersion === '0.2' ||
+    options.okfVersion === '0.1';
+
   const edges: GraphEdge[] = [];
   const edgeSet = new Set<string>();
 
+  const addEdge = (
+    sourceConcept: Concept,
+    targetConcept: Concept,
+    edgeMeta: { label?: string; kind: 'link' | 'path-field'; field?: string }
+  ): void => {
+    if (targetConcept.id === sourceConcept.id) return;
+    const dedupKey = `${sourceConcept.id}->${targetConcept.id}::${edgeMeta.kind}::${edgeMeta.field ?? ''}`;
+    if (edgeSet.has(dedupKey)) return;
+    edgeSet.add(dedupKey);
+    edges.push({
+      id: `${sourceConcept.id}->${targetConcept.id}`,
+      source: sourceConcept.id,
+      target: targetConcept.id,
+      label: edgeMeta.label,
+      kind: edgeMeta.kind,
+      field: edgeMeta.field,
+    });
+  };
+
   for (const concept of concepts) {
+    // 1. Markdown body links (§6.1)
     const links = extractMarkdownLinks(concept.body);
     for (const link of links) {
       const resolved = resolveRelativePosix(concept.filepath, link.link);
+      if (resolved === '..' || resolved.startsWith('../')) continue; // Outside bundle root (§6)
       const targetConcept = nodeMap.get(resolved);
-      if (targetConcept && targetConcept.id !== concept.id) {
-        const edgeId = `${concept.id}->${targetConcept.id}`;
-        if (!edgeSet.has(edgeId)) {
-          edgeSet.add(edgeId);
-          edges.push({
-            id: edgeId,
-            source: concept.id,
-            target: targetConcept.id,
-            label: link.label,
-          });
+      if (targetConcept) {
+        addEdge(concept, targetConcept, { label: link.label, kind: 'link' });
+      }
+    }
+
+    // 2. Frontmatter path fields (§6.2, §6.4)
+    const pathFields = extractPathFields(concept);
+    for (const pf of pathFields) {
+      if (isExternalUri(pf.value)) continue;
+      // Only .md targets can resolve to a concept (§6.1, §6.4); avoids matching directories or scope descriptors (§5.1)
+      const pathOnly = pf.value.split(/[?#]/)[0];
+      if (!pathOnly.endsWith('.md')) continue;
+
+      let resolved = resolveRelativePosix(concept.filepath, pf.value);
+      let targetConcept =
+        resolved === '..' || resolved.startsWith('../')
+          ? undefined
+          : nodeMap.get(resolved);
+
+      // §12.1 fallback: bare path fields in v0.2 or unversioned bundles may resolve from bundle root
+      if (!targetConcept && allowV2Fallback && !pf.value.startsWith('/')) {
+        const rootResolved = resolveRelativePosix('index.md', `/${pf.value}`);
+        if (rootResolved !== '..' && !rootResolved.startsWith('../')) {
+          resolved = rootResolved;
+          targetConcept = nodeMap.get(resolved);
         }
+      }
+
+      if (targetConcept) {
+        addEdge(concept, targetConcept, {
+          label: pf.field,
+          kind: 'path-field',
+          field: pf.field,
+        });
       }
     }
   }
 
   return {
-    version: '0.2',
+    version: '0.3',
     nodes: concepts,
     edges,
   };
 }
 
 /**
- * Retrieves all concepts that the given concept directly links to (outward dependencies).
+ * Retrieves all concepts that the given concept directly references (outward dependencies).
  *
  * @param graph - The knowledge graph.
  * @param conceptId - Originating concept ID.
- * @returns Array of target {@link Concept} objects.
+ * @returns Deduplicated array of target {@link Concept} objects.
  */
 export function getDependencies(
   graph: KnowledgeGraph,
@@ -210,11 +385,11 @@ export function getDependencies(
 }
 
 /**
- * Retrieves all concepts that link directly to the given concept (inward dependents / consumers).
+ * Retrieves all concepts that reference the given concept directly (inward dependents / consumers).
  *
  * @param graph - The knowledge graph.
  * @param conceptId - Target concept ID.
- * @returns Array of source {@link Concept} objects.
+ * @returns Deduplicated array of source {@link Concept} objects.
  */
 export function getDependents(
   graph: KnowledgeGraph,
@@ -236,11 +411,6 @@ export function getDependents(
  * @param conceptId - Starting root concept ID.
  * @param options - Traversal options controlling search depth and direction (`both`, `outgoing`, `incoming`).
  * @returns Array of reached neighbor {@link Concept} objects.
- *
- * @example
- * ```ts
- * const neighbors = getNeighbors(graph, 'core/architecture', { depth: 2, direction: 'outgoing' });
- * ```
  */
 export function getNeighbors(
   graph: KnowledgeGraph,
@@ -284,52 +454,4 @@ export function getNeighbors(
   return Array.from(visited)
     .map((id) => nodeMap.get(id)!)
     .filter(Boolean);
-}
-
-/**
- * Filters an array of concepts based on matching criteria in {@link ConceptFilter}.
- *
- * Evaluates concept type, status, tags, trust tier derivation, and freshness expiration.
- *
- * @param concepts - Array of concepts to filter.
- * @param filter - Criteria filter object.
- * @returns Subset of concepts matching all specified criteria.
- *
- * @example
- * ```ts
- * const activeArchitectures = filterConcepts(concepts, {
- *   type: 'architecture',
- *   status: 'active',
- *   stale: true,
- * });
- * ```
- */
-export function filterConcepts(
-  concepts: Concept[],
-  filter: ConceptFilter
-): Concept[] {
-  return concepts.filter((c) => {
-    if (filter.type) {
-      const types = Array.isArray(filter.type) ? filter.type : [filter.type];
-      if (!types.includes(c.frontmatter.type)) return false;
-    }
-    if (filter.status) {
-      const status = c.frontmatter.status ?? 'active';
-      if (status !== filter.status) return false;
-    }
-    if (filter.tags && filter.tags.length > 0) {
-      const conceptTags = c.frontmatter.tags || [];
-      if (!filter.tags.some((t) => conceptTags.includes(t))) return false;
-    }
-    if (filter.trustTier) {
-      const tier = deriveTrustTier(c.frontmatter.verified);
-      if (tier !== filter.trustTier) return false;
-    }
-    if (filter.stale !== undefined) {
-      const fresh = isFresh(c.frontmatter.stale_after);
-      if (filter.stale === true && fresh) return false;
-      if (filter.stale === false && !fresh) return false;
-    }
-    return true;
-  });
 }
