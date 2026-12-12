@@ -69,7 +69,7 @@ describe('CLI Create Command Integration', () => {
     expect(parsed.valid).toBe(true);
     expect(parsed.concept?.frontmatter.title).toBe('My First Concept');
     expect(parsed.concept?.frontmatter.type).toBe('concept');
-    expect(parsed.concept?.frontmatter.status).toBe('active');
+    expect(parsed.concept?.frontmatter.status).toBe('stable');
     expect(parsed.concept?.body).toContain('# My First Concept');
 
     // Default audit log verification

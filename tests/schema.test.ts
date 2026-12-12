@@ -3,45 +3,47 @@ import {
   ActorSchema,
   DateOnlySchema,
   IsoDateTimeSchema,
+  OkfTimestampSchema,
   FrontmatterSchema,
+  BundleMetadataSchema,
+  ParameterSchema,
   normalizeVerified,
   deriveTrustTier,
   isFresh,
+  parseOkfTimestampMs,
 } from '../src/schema.js';
 
-describe('OKF v0.2 Schema Rules', () => {
+describe('OKF v0.3 Schema Rules', () => {
   describe('ActorSchema', () => {
-    it('accepts valid role/version actors', () => {
+    it('accepts valid <producer>/<version> actors (§7)', () => {
       expect(ActorSchema.safeParse('agent/v1.0.0').success).toBe(true);
       expect(ActorSchema.safeParse('reviewer/v2').success).toBe(true);
       expect(ActorSchema.safeParse('compiler-bot/v0.1').success).toBe(true);
+      expect(
+        ActorSchema.safeParse('reference_agent/gemini-2.5-pro').success
+      ).toBe(true);
+      expect(ActorSchema.safeParse('agent/1.0').success).toBe(true);
     });
 
-    it('accepts valid human:<id> actors', () => {
+    it('accepts valid <scheme>:<id> actors including human, team, process, and custom schemes (§7)', () => {
       expect(ActorSchema.safeParse('human:luis').success).toBe(true);
       expect(ActorSchema.safeParse('human:alice_smith').success).toBe(true);
-      expect(ActorSchema.safeParse('human:user-123').success).toBe(true);
-    });
-
-    it('accepts valid process:<id> actors', () => {
+      expect(ActorSchema.safeParse('team:finance-fpa').success).toBe(true);
       expect(ActorSchema.safeParse('process:ci-build').success).toBe(true);
-      expect(ActorSchema.safeParse('process:github_actions').success).toBe(
-        true
-      );
-      expect(ActorSchema.safeParse('process:cron-job-1').success).toBe(true);
+      expect(ActorSchema.safeParse('service:dataplex-prod').success).toBe(true);
     });
 
     it('rejects invalid actor strings', () => {
       expect(ActorSchema.safeParse('invalid_actor').success).toBe(false);
       expect(ActorSchema.safeParse('human:').success).toBe(false);
       expect(ActorSchema.safeParse('agent/').success).toBe(false);
-      expect(ActorSchema.safeParse('agent/1.0').success).toBe(false);
       expect(ActorSchema.safeParse('human:user name').success).toBe(false);
+      expect(ActorSchema.safeParse('malicious|actor').success).toBe(false);
       expect(ActorSchema.safeParse('').success).toBe(false);
     });
   });
 
-  describe('DateOnlySchema', () => {
+  describe('DateOnlySchema & IsoDateTimeSchema & OkfTimestampSchema', () => {
     it('accepts YYYY-MM-DD formatted calendar dates', () => {
       expect(DateOnlySchema.safeParse('2026-09-26').success).toBe(true);
       expect(DateOnlySchema.safeParse('2024-02-29').success).toBe(true);
@@ -55,10 +57,8 @@ describe('OKF v0.2 Schema Rules', () => {
       expect(DateOnlySchema.safeParse('invalid-date').success).toBe(false);
       expect(DateOnlySchema.safeParse('').success).toBe(false);
     });
-  });
 
-  describe('IsoDateTimeSchema', () => {
-    it('accepts standard ISO-8601 UTC and offset timestamps', () => {
+    it('accepts standard RFC 3339 UTC and offset timestamps and Date objects', () => {
       expect(IsoDateTimeSchema.safeParse('2026-09-26T07:00:00Z').success).toBe(
         true
       );
@@ -68,129 +68,159 @@ describe('OKF v0.2 Schema Rules', () => {
       expect(
         IsoDateTimeSchema.safeParse('2026-09-26T00:00:00.123Z').success
       ).toBe(true);
-      expect(
-        IsoDateTimeSchema.safeParse('2026-09-26T12:00:00-05:00').success
-      ).toBe(true);
+      expect(IsoDateTimeSchema.safeParse(new Date()).success).toBe(true);
     });
 
-    it('rejects invalid timestamps', () => {
+    it('rejects date-time without offset in IsoDateTimeSchema and OkfTimestampSchema', () => {
       expect(IsoDateTimeSchema.safeParse('2026-09-26').success).toBe(false);
-      expect(IsoDateTimeSchema.safeParse('2026-09-26 12:00:00').success).toBe(
+      expect(IsoDateTimeSchema.safeParse('2026-09-26T12:00:00').success).toBe(
         false
       );
-      expect(IsoDateTimeSchema.safeParse('invalid-timestamp').success).toBe(
+      expect(OkfTimestampSchema.safeParse('2026-09-26T12:00:00').success).toBe(
         false
       );
-      expect(IsoDateTimeSchema.safeParse('').success).toBe(false);
+      expect(OkfTimestampSchema.safeParse('2026-09-26').success).toBe(true);
+      expect(OkfTimestampSchema.safeParse('2026-09-26T12:00:00Z').success).toBe(
+        true
+      );
+      // Rejects impossible calendar dates, clock bounds, and invalid offsets (no JS rollover)
+      expect(IsoDateTimeSchema.safeParse('2026-02-31T00:00:00Z').success).toBe(
+        false
+      );
+      expect(IsoDateTimeSchema.safeParse('2026-99-99T99:99:99Z').success).toBe(
+        false
+      );
+      expect(
+        IsoDateTimeSchema.safeParse('2026-06-30T14:00:00+99:99').success
+      ).toBe(false);
+      expect(Number.isNaN(parseOkfTimestampMs('2026-02-31T00:00:00Z'))).toBe(
+        true
+      );
+    });
+  });
+
+  describe('ParameterSchema (§10.2)', () => {
+    it('defaults required to false when omitted', () => {
+      const parsed = ParameterSchema.parse({ name: 'year', type: 'integer' });
+      expect(parsed.required).toBe(false);
     });
   });
 
   describe('FrontmatterSchema', () => {
-    it('validates minimal valid frontmatter', () => {
+    it('validates minimal valid frontmatter and defaults status to stable (§5.4)', () => {
       const result = FrontmatterSchema.safeParse({
         type: 'concept',
       });
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.data.status).toBe('active');
+        expect(result.data.status).toBe('stable');
       }
     });
 
-    it('validates comprehensive frontmatter with optional metadata', () => {
+    it('validates comprehensive OKF v0.3 frontmatter including Attested Computation contract', () => {
       const result = FrontmatterSchema.safeParse({
-        type: 'architecture',
-        title: 'Core Architecture',
-        description: 'Decoupled universal core design',
-        resource: 'urn:okf:core:arch',
-        tags: ['architecture', 'core', 'v0.2'],
+        type: 'Attested Computation',
+        title: 'Revenue for fiscal year',
+        description: 'Recognized revenue for a fiscal year.',
+        resource: 'https://console.cloud.google.com/bigquery?p=acme',
+        tags: ['finance', 'revenue'],
+        status: 'stable',
+        runtime: 'bigquery',
+        parameters: [{ name: 'year', type: 'integer', required: true }],
+        computation: '/references/computations/revenue.sql',
+        executor: {
+          resource: '/references/skills/run-on-bq.md',
+          receipt: ['job_id', 'executed_sql', 'result'],
+          'x-acme-timeout': 30,
+        },
+        attester: {
+          resource: '/references/attesters/sql-equality.py',
+          'x-acme-strict': true,
+        },
         sources: [
           {
-            resource: 'https://github.com/Banksia-Corp/okf',
-            title: 'Repository',
-            author: 'Banksia',
-            usage_count: 5,
-            last_modified: '2026-09-26',
-            usage_window: {
-              start: '2026-01-01',
-              end: '2026-12-31',
-            },
+            id: 'exec-rev-dash',
+            resource: 'https://bi.acme.example/dashboards/exec-revenue',
+            title: 'Executive revenue dashboard',
+            author: 'team:finance-fpa',
+            usage_count: 5000,
+            last_modified: '2026-06-18T00:00:00Z',
+            'x-acme-source-tier': 1,
           },
         ],
+        usage_window: {
+          from: '2026-06-01T00:00:00Z',
+          to: '2026-06-30T00:00:00Z',
+        },
         generated: {
-          by: 'agent/v1.0.0',
-          at: '2026-09-26T08:00:00Z',
+          by: 'reference_agent/gemini-2.5-pro',
+          at: '2026-06-20T14:00:00Z',
         },
         verified: [
           {
-            by: 'human:luis',
-            at: '2026-09-26T09:00:00Z',
-            tier: 'human-reviewed',
+            by: 'human:ahormati',
+            at: '2026-06-25T09:00:00Z',
           },
         ],
-        status: 'active',
-        stale_after: '2026-12-31',
-        executor: {
-          type: 'shell',
-          run: 'echo "verified"',
-        },
-        receipt: {
-          format: 'json',
-          schema: { status: 'string' },
-        },
-        attester: {
-          type: 'static',
-          verify: 'pnpm test',
-        },
-      });
-
-      expect(result.success).toBe(true);
-    });
-
-    it('supports single object for verified field in frontmatter', () => {
-      const result = FrontmatterSchema.safeParse({
-        type: 'concept',
-        verified: {
-          by: 'process:ci',
-          at: '2026-09-26T10:00:00Z',
-          tier: 'machine-confirmed',
-        },
-      });
-
-      expect(result.success).toBe(true);
-    });
-
-    it('allows arbitrary extra properties via passthrough', () => {
-      const result = FrontmatterSchema.safeParse({
-        type: 'custom',
-        extra_key: 'arbitrary_metadata',
-        custom_number: 42,
+        stale_after: '2026-12-31T00:00:00Z',
+        'x-acme-owner': 'finance',
       });
 
       expect(result.success).toBe(true);
       if (result.success) {
-        expect((result.data as Record<string, unknown>).extra_key).toBe(
-          'arbitrary_metadata'
-        );
-        expect((result.data as Record<string, unknown>).custom_number).toBe(42);
+        expect(result.data.executor?.['x-acme-timeout']).toBe(30);
+        expect(result.data.attester?.['x-acme-strict']).toBe(true);
+        expect(result.data.sources?.[0]['x-acme-source-tier']).toBe(1);
+        expect(result.data['x-acme-owner']).toBe('finance');
       }
     });
 
-    it('rejects invalid status enum values', () => {
+    it('supports deprecated status with superseded_by (§5.4)', () => {
       const result = FrontmatterSchema.safeParse({
-        type: 'concept',
-        status: 'invalid-status',
+        type: 'Metric',
+        status: 'deprecated',
+        superseded_by: '/metrics/gross-margin.md',
       });
-
-      expect(result.success).toBe(false);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.superseded_by).toBe('/metrics/gross-margin.md');
+      }
     });
 
-    it('rejects invalid stale_after date formats', () => {
+    it('preserves unknown status values per §5.4 and §11.2', () => {
+      const result = FrontmatterSchema.safeParse({
+        type: 'concept',
+        status: 'experimental',
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.status).toBe('experimental');
+      }
+    });
+
+    it('rejects invalid stale_after formats', () => {
       const result = FrontmatterSchema.safeParse({
         type: 'concept',
         stale_after: '31-12-2026',
       });
-
       expect(result.success).toBe(false);
+    });
+  });
+
+  describe('BundleMetadataSchema (§8.1)', () => {
+    it('validates bundle-root index.md frontmatter and preserves extension keys', () => {
+      const result = BundleMetadataSchema.safeParse({
+        okf_version: '0.3',
+        title: 'Acme finance',
+        description: 'Income-statement metrics and sanctioned computations.',
+        license: 'CC-BY-4.0',
+        'x-acme-domain': 'finance',
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.okf_version).toBe('0.3');
+        expect(result.data['x-acme-domain']).toBe('finance');
+      }
     });
   });
 
@@ -199,108 +229,92 @@ describe('OKF v0.2 Schema Rules', () => {
       expect(normalizeVerified(undefined)).toEqual([]);
     });
 
-    it('returns array unchanged when already an array', () => {
-      const entry = {
-        by: 'human:luis',
-        at: '2026-09-26T00:00:00Z',
-        tier: 'human-reviewed' as const,
-      };
-      expect(normalizeVerified([entry])).toEqual([entry]);
-    });
-
     it('wraps a single verified object in an array', () => {
       const entry = {
         by: 'process:ci',
         at: '2026-09-26T00:00:00Z',
-        tier: 'machine-confirmed' as const,
       };
       expect(normalizeVerified(entry)).toEqual([entry]);
     });
   });
 
-  describe('deriveTrustTier', () => {
+  describe('deriveTrustTier (§5.3)', () => {
     it('returns unverified when verified is missing or empty', () => {
       expect(deriveTrustTier(undefined)).toBe('unverified');
       expect(deriveTrustTier([])).toBe('unverified');
     });
 
-    it('derives human-reviewed if tier is explicit human-reviewed', () => {
+    it('derives human-reviewed only for current human: events', () => {
       expect(
-        deriveTrustTier({
-          by: 'reviewer',
-          at: '2026-09-26T00:00:00Z',
-          tier: 'human-reviewed',
-        })
+        deriveTrustTier(
+          { by: 'human:luis', at: '2026-06-25T09:00:00Z' },
+          { by: 'reference_agent/gemini-2.5-pro', at: '2026-06-20T14:00:00Z' }
+        )
       ).toBe('human-reviewed');
     });
 
-    it('derives human-reviewed if actor starts with human:', () => {
+    it('ignores verification events older than generated.at (§5.3 breaking change)', () => {
       expect(
-        deriveTrustTier({
-          by: 'human:luis',
-          at: '2026-09-26T00:00:00Z',
-        })
-      ).toBe('human-reviewed');
-    });
+        deriveTrustTier(
+          { by: 'human:luis', at: '2026-06-19T09:00:00Z' },
+          { by: 'reference_agent/gemini-2.5-pro', at: '2026-06-20T14:00:00Z' }
+        )
+      ).toBe('unverified');
 
-    it('derives machine-confirmed when verified by a non-human and tier is not human-reviewed', () => {
+      // Outdated human review + current process check => machine-confirmed
       expect(
-        deriveTrustTier({
-          by: 'process:ci-build',
-          at: '2026-09-26T00:00:00Z',
-          tier: 'machine-confirmed',
-        })
-      ).toBe('machine-confirmed');
-
-      expect(
-        deriveTrustTier({
-          by: 'agent/v1.0.0',
-          at: '2026-09-26T00:00:00Z',
-        })
+        deriveTrustTier(
+          [
+            { by: 'human:luis', at: '2026-06-19T09:00:00Z' },
+            { by: 'process:nightly', at: '2026-06-21T00:00:00Z' },
+          ],
+          { by: 'reference_agent/gemini-2.5-pro', at: '2026-06-20T14:00:00Z' }
+        )
       ).toBe('machine-confirmed');
     });
 
-    it('prioritizes human-reviewed in multi-entry verification list', () => {
-      const entries = [
-        {
-          by: 'process:ci',
-          at: '2026-09-26T00:00:00Z',
-          tier: 'machine-confirmed' as const,
-        },
-        {
-          by: 'human:alice',
-          at: '2026-09-26T01:00:00Z',
-        },
-      ];
-      expect(deriveTrustTier(entries)).toBe('human-reviewed');
+    it('treats team: and process: actors as machine-confirmed, never human-reviewed (§7)', () => {
+      expect(
+        deriveTrustTier({ by: 'team:finance-fpa', at: '2026-06-25T09:00:00Z' })
+      ).toBe('machine-confirmed');
+      expect(
+        deriveTrustTier({ by: 'process:ci-build', at: '2026-06-25T09:00:00Z' })
+      ).toBe('machine-confirmed');
+      expect(
+        deriveTrustTier({ by: 'agent/v1.0.0', at: '2026-06-25T09:00:00Z' })
+      ).toBe('machine-confirmed');
     });
   });
 
-  describe('isFresh', () => {
+  describe('isFresh (§5, §5.5)', () => {
     const fixedNow = new Date('2026-09-26T12:00:00.000Z');
 
-    it('returns true when stale_after is undefined', () => {
+    it('returns true when stale_after is undefined, null, or empty', () => {
       expect(isFresh(undefined, fixedNow)).toBe(true);
+      expect(isFresh(null, fixedNow)).toBe(true);
+      expect(isFresh('', fixedNow)).toBe(true);
     });
 
-    it('returns true when stale_after date is today or in the future', () => {
-      expect(isFresh('2026-09-26', fixedNow)).toBe(true);
+    it('treats date-only stale_after as start of day in UTC (T00:00:00Z) and stale when now >= stale_after', () => {
+      expect(isFresh('2026-09-26', fixedNow)).toBe(false);
       expect(isFresh('2026-09-27', fixedNow)).toBe(true);
-      expect(isFresh('2026-10-01', fixedNow)).toBe(true);
+      expect(isFresh('2026-09-26', new Date('2026-09-26T00:00:00.000Z'))).toBe(
+        false
+      );
+      expect(isFresh('2026-09-26', new Date('2026-09-25T23:59:59.999Z'))).toBe(
+        true
+      );
     });
 
-    it('returns false when stale_after date is in the past', () => {
-      expect(isFresh('2026-09-25', fixedNow)).toBe(false);
-      expect(isFresh('2025-12-31', fixedNow)).toBe(false);
-    });
-
-    it('handles ISO timestamps with time component correctly', () => {
+    it('handles RFC 3339 date-time timestamps correctly', () => {
       expect(isFresh('2026-09-26T15:00:00.000Z', fixedNow)).toBe(true);
+      expect(isFresh('2026-09-26T12:00:00.000Z', fixedNow)).toBe(false);
       expect(isFresh('2026-09-26T10:00:00.000Z', fixedNow)).toBe(false);
     });
 
-    it('returns false for invalid date strings', () => {
+    it('never treats malformed stale_after values as fresh (§5.5)', () => {
       expect(isFresh('invalid-date', fixedNow)).toBe(false);
+      expect(isFresh('2026-02-31', fixedNow)).toBe(false);
     });
   });
 });

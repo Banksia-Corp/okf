@@ -151,12 +151,19 @@ description: Authentication mechanics
       const attestDoc = `---
 type: Attested Computation
 title: Run Build Verification
-status: active
+status: stable
+runtime: bigquery
 executor:
-  type: shell
-  run: pnpm test
+  resource: /references/skills/run-on-bq.md
+  receipt: [job_id, executed_sql, result]
+attester:
+  resource: /references/attesters/sql-equality.py
 ---
-Computation details.
+# Computation
+
+\`\`\`sql
+SELECT 1
+\`\`\`
 `;
       await fs.writeFile(path.join(tmpDir, 'task.md'), attestDoc);
 
@@ -171,9 +178,7 @@ Computation details.
       expect(code).toBe(0);
       expect(
         logs.some((l) =>
-          l.includes(
-            '[ATTESTATION READY] Attestation command ready for execution: pnpm test'
-          )
+          l.includes('[ATTESTATION READY] Attestation ready (runtime: bigquery')
         )
       ).toBe(true);
     });
