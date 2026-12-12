@@ -1,23 +1,39 @@
 /**
- * @fileoverview `okf attest` command implementation.
+ * @fileoverview `okf attest` command implementation (OKF v0.3 §10).
  *
  * @packageDocumentation
  */
 
 import { defineCommand } from 'citty';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { evaluateAttestedComputation } from '../../attester.js';
+import { FileSystemRepository } from '../fs-repository.js';
 import { loadConfig } from '../config-loader.js';
 import {
+  isFileSystemRepository,
+  resolveBundleRoot,
   resolvePathFallback,
   resolveTargets,
   setCliExitCode,
 } from './common.js';
 
+/**
+ * Decodes a percent-encoded URI path reference safely (§6).
+ */
+function decodeUriPath(rawPath: string): string {
+  const pathOnly = rawPath.split(/[?#]/)[0];
+  try {
+    return decodeURIComponent(pathOnly);
+  } catch {
+    return pathOnly;
+  }
+}
+
 export const attestCommand = defineCommand({
   meta: {
     name: 'attest',
-    description: 'Evaluate Attested Computation concept',
+    description: 'Evaluate Attested Computation concept (OKF v0.3 §10)',
   },
   args: {
     file: {
@@ -67,9 +83,7 @@ export const attestCommand = defineCommand({
       let targetConfig = resolvedConfig;
       if (
         targets.length > 1 &&
-        'baseDir' in resolvedConfig.repository &&
-        typeof (resolvedConfig.repository as { baseDir: string }).baseDir ===
-          'string'
+        isFileSystemRepository(resolvedConfig.repository)
       ) {
         targetConfig = await loadConfig({
           configPath,
@@ -79,13 +93,10 @@ export const attestCommand = defineCommand({
         });
       }
 
+      const isFs = isFileSystemRepository(targetConfig.repository);
+
       let content: string;
       try {
-        const isFs =
-          'baseDir' in targetConfig.repository &&
-          typeof (targetConfig.repository as { baseDir: string }).baseDir ===
-            'string';
-
         if (isFs) {
           content = await fs.readFile(targetPath, 'utf8');
         } else {
@@ -107,8 +118,76 @@ export const attestCommand = defineCommand({
       }
 
       const attestRes = evaluateAttestedComputation(parseRes.concept);
+
+      // §10.3 Rule 3: if computation is an external path field, verify containment & existence
+      if (
+        attestRes.passed &&
+        attestRes.computationSource === 'file' &&
+        attestRes.computationPath &&
+        !/^[a-z][a-z0-9+.-]*:/i.test(attestRes.computationPath)
+      ) {
+        const decoded = decodeUriPath(attestRes.computationPath);
+        if (isFs) {
+          const bundleRoot = resolveBundleRoot(targetPath, targetConfig);
+          const bundleRepo = new FileSystemRepository(bundleRoot);
+          const absTarget = path.resolve(targetPath);
+          const resolvedAbs = decoded.startsWith('/')
+            ? path.resolve(bundleRoot, decoded.slice(1))
+            : path.resolve(path.dirname(absTarget), decoded);
+          const relFromRoot = path
+            .relative(bundleRoot, resolvedAbs)
+            .replace(/\\/g, '/');
+
+          if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
+            console.error(
+              `[ATTESTATION FAILED] Computation path resolves outside bundle root: ${attestRes.computationPath}`
+            );
+            overallExitCode = 1;
+            continue;
+          }
+
+          try {
+            // FileSystemRepository.exists enforces realpath symlink containment (§3.2 rule 5)
+            const exists = await bundleRepo.exists(relFromRoot);
+            if (!exists) {
+              console.error(
+                `[ATTESTATION FAILED] Referenced computation file does not exist: ${attestRes.computationPath}`
+              );
+              overallExitCode = 1;
+              continue;
+            }
+          } catch (err: unknown) {
+            console.error(
+              `[ATTESTATION FAILED] ${err instanceof Error ? err.message : String(err)}`
+            );
+            overallExitCode = 1;
+            continue;
+          }
+        } else {
+          const targetDir = targetPath.includes('/')
+            ? targetPath.slice(0, targetPath.lastIndexOf('/'))
+            : '';
+          const repoRel = decoded.startsWith('/')
+            ? decoded.slice(1)
+            : targetDir
+              ? `${targetDir}/${decoded}`
+              : decoded;
+          const exists = await targetConfig.repository.exists(repoRel);
+          if (!exists) {
+            console.error(
+              `[ATTESTATION FAILED] Referenced computation file does not exist: ${attestRes.computationPath}`
+            );
+            overallExitCode = 1;
+            continue;
+          }
+        }
+      }
+
       if (attestRes.passed) {
         console.log(`[ATTESTATION READY] ${attestRes.message}`);
+        for (const w of attestRes.warnings ?? []) {
+          console.warn(`[WARN] ${w}`);
+        }
       } else {
         console.error(`[ATTESTATION FAILED] ${attestRes.message}`);
         overallExitCode = 1;

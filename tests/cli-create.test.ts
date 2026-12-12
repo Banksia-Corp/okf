@@ -76,7 +76,7 @@ describe('CLI Create Command Integration', () => {
     const logPath = path.join(tmpDir, 'log.md');
     const logContent = await fs.readFile(logPath, 'utf8');
     expect(logContent).toContain('my-concept.md');
-    expect(logContent).toContain('create');
+    expect(logContent).toContain('**Creation**');
     expect(logContent).toContain('Created concept "My First Concept"');
 
     logSpy.mockRestore();

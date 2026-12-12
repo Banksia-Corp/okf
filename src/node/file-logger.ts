@@ -1,8 +1,8 @@
 /**
- * @fileoverview Node.js audit logger appending operational records to markdown `log.md` tables.
+ * @fileoverview Node.js audit logger writing operational records to OKF v0.3 `log.md` files (§9).
  *
- * Implements {@link AuditLogger} using Node filesystem APIs, formatting table rows
- * and sanitizing markdown cells against delimiter breakage.
+ * Implements {@link AuditLogger} using Node filesystem APIs, grouping prose bullet entries
+ * under ISO 8601 `## YYYY-MM-DD` date headings with the newest date first and no frontmatter.
  *
  * @packageDocumentation
  */
@@ -13,95 +13,117 @@ import { AuditLogger, LogEntry } from '../logger.js';
 import { sanitizeMarkdownCell } from '../schema.js';
 
 /**
- * Audit logger writing to a markdown `log.md` file within a designated base directory.
+ * Maps an action verb into a conventional bold label prefix (§9).
+ */
+function formatActionLabel(action: string): string {
+  const lower = action.toLowerCase();
+  if (lower === 'create') return 'Creation';
+  if (lower === 'update') return 'Update';
+  if (lower === 'deprecate') return 'Deprecation';
+  if (lower === 'verify') return 'Verification';
+  if (lower === 'init' || lower === 'initialize') return 'Initialization';
+  return action.charAt(0).toUpperCase() + action.slice(1);
+}
+
+/**
+ * Extracts an ISO 8601 `YYYY-MM-DD` date heading from a timestamp string (or defaults to today UTC).
+ */
+function extractDateHeading(timestamp?: string): string {
+  if (timestamp) {
+    const match = timestamp.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Audit logger writing OKF v0.3 §9 chronological entries to `log.md` within a base directory.
  */
 export class NodeFileAuditLogger implements AuditLogger {
   /** Directory containing or destined to contain the `log.md` file. */
   readonly baseDir: string;
 
-  /**
-   * Initializes a NodeFileAuditLogger targeting `baseDir`.
-   *
-   * @param baseDir - Directory path where `log.md` resides.
-   *
-   * @example
-   * ```ts
-   * const logger = new NodeFileAuditLogger('./docs/knowledge');
-   * await logger.append({
-   *   actor: 'human:luis',
-   *   action: 'create',
-   *   target: 'intro.md',
-   *   summary: 'Created introduction concept',
-   * });
-   * ```
-   */
   constructor(baseDir: string) {
     this.baseDir = path.resolve(baseDir);
   }
 
   /**
-   * Ensures `log.md` exists with standard table headers, creating it safely if missing.
-   *
-   * @param logPath - Absolute path to `log.md`.
-   */
-  private async ensureInitialized(logPath: string): Promise<void> {
-    try {
-      await fs.access(logPath);
-    } catch {
-      const header =
-        '# Bundle Update Log\n\n| Timestamp | Actor | Action | Target | Summary |\n| --- | --- | --- | --- | --- |\n';
-      await fs.mkdir(this.baseDir, { recursive: true });
-      try {
-        await fs.writeFile(logPath, header, { encoding: 'utf8', flag: 'wx' });
-      } catch (e: unknown) {
-        const err = e as { code?: string };
-        if (err?.code !== 'EEXIST') {
-          throw e;
-        }
-      }
-    }
-  }
-
-  /**
-   * Appends an audit record row to `log.md`.
-   *
-   * @param entry - Audit record information.
-   * @returns Resolved normalized posix path to `log.md`.
+   * Inserts a formatted bullet entry under its `## YYYY-MM-DD` date heading,
+   * preserving newest-date-first ordering and CRLF/LF line endings (§9).
    */
   async append(entry: LogEntry): Promise<string> {
     const logPath = path.join(this.baseDir, 'log.md');
-    await this.ensureInitialized(logPath);
+    await fs.mkdir(this.baseDir, { recursive: true });
 
-    const timestamp = sanitizeMarkdownCell(
-      entry.timestamp || new Date().toISOString()
-    );
+    const dateStr = extractDateHeading(entry.timestamp);
     const actor = sanitizeMarkdownCell(entry.actor);
-    const action = sanitizeMarkdownCell(entry.action);
+    const actionLabel = sanitizeMarkdownCell(formatActionLabel(entry.action));
     const target = sanitizeMarkdownCell(entry.target);
     const summary = sanitizeMarkdownCell(entry.summary);
-    const newRow = `| ${timestamp} | \`${actor}\` | ${action} | [${target}](./${target}) | ${summary} |\n`;
 
-    await fs.appendFile(logPath, newRow, 'utf8');
+    const bullet = `* **${actionLabel}**: ${summary} ([${target}](${target})) by \`${actor}\`.`;
+
+    let existing = '';
+    try {
+      existing = await fs.readFile(logPath, 'utf8');
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
+    const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+    const heading = `## ${dateStr}`;
+    let updated: string;
+
+    if (!existing.trim()) {
+      updated = `# Directory Update Log${eol}${eol}${heading}${eol}${bullet}${eol}`;
+    } else {
+      const dateHeadingRegex = /^## (\d{4}-\d{2}-\d{2})[ \t]*\r?$/gm;
+      let exactMatchEnd: number | undefined;
+      let insertBeforeOlderIdx: number | undefined;
+      let match: RegExpExecArray | null;
+
+      while ((match = dateHeadingRegex.exec(existing)) !== null) {
+        const foundDate = match[1];
+        if (foundDate === dateStr) {
+          // Insert directly after this heading line
+          const lineEnd = match.index + match[0].length;
+          exactMatchEnd = existing.startsWith('\r\n', lineEnd)
+            ? lineEnd + 2
+            : existing.startsWith('\n', lineEnd)
+              ? lineEnd + 1
+              : lineEnd;
+          break;
+        }
+        if (insertBeforeOlderIdx === undefined && foundDate < dateStr) {
+          insertBeforeOlderIdx = match.index;
+        }
+      }
+
+      if (exactMatchEnd !== undefined) {
+        const needsLeadingEol =
+          exactMatchEnd === existing.length && !existing.endsWith('\n');
+        updated = `${existing.slice(0, exactMatchEnd)}${needsLeadingEol ? eol : ''}${bullet}${eol}${existing.slice(exactMatchEnd)}`;
+      } else if (insertBeforeOlderIdx !== undefined) {
+        updated = `${existing.slice(0, insertBeforeOlderIdx)}${heading}${eol}${bullet}${eol}${eol}${existing.slice(insertBeforeOlderIdx)}`;
+      } else {
+        const sep = existing.endsWith(`${eol}${eol}`)
+          ? ''
+          : existing.endsWith('\n')
+            ? eol
+            : `${eol}${eol}`;
+        updated = `${existing}${sep}${heading}${eol}${bullet}${eol}`;
+      }
+    }
+
+    await fs.writeFile(logPath, updated, 'utf8');
     return logPath.replace(/\\/g, '/');
   }
 }
 
 /**
  * Convenient helper to append an audit log entry to a knowledge bundle directory.
- *
- * @param bundleDir - Directory containing `log.md`.
- * @param entry - Log entry record.
- * @returns Path to the updated `log.md`.
- *
- * @example
- * ```ts
- * await appendAuditLog('./docs', {
- *   actor: 'process:ci',
- *   action: 'verify',
- *   target: 'concept.md',
- *   summary: 'Verified in CI',
- * });
- * ```
  */
 export function appendAuditLog(
   bundleDir: string,

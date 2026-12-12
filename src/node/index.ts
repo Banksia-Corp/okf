@@ -1,5 +1,5 @@
 /**
- * @fileoverview `@banksia/okf/node` — Node.js Adapter for Open Knowledge Format (OKF v0.2).
+ * @fileoverview `@banksia/okf/node` — Node.js Adapter for Open Knowledge Format (OKF v0.3).
  *
  * This subpath exports Node-specific implementations of OKF abstractions, providing:
  * - {@link FileSystemRepository}: Local disk repository with symlink and traversal protections.
