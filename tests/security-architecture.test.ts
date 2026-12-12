@@ -40,10 +40,10 @@ describe('Security & Architecture Audit Verification', () => {
       expect(sanitized.includes('\r')).toBe(false);
     });
 
-    it('neutralizes log injection attacks in NodeFileAuditLogger', async () => {
+    it('neutralizes log injection attacks in NodeFileAuditLogger (§9)', async () => {
       const logger = new NodeFileAuditLogger(tmpDir);
       const forgedPayload =
-        'Fake title"\n| 2020-01-01T00:00:00Z | `human:hacker` | wipe | [all.md](./all.md) | Injected Log Row |';
+        'Fake title"\n## 2020-01-01\n* **Wipe**: Injected Log Row ([all.md](all.md))';
 
       await logger.append({
         actor: 'human:alice',
@@ -55,15 +55,16 @@ describe('Security & Architecture Audit Verification', () => {
       const logContent = await fs.readFile(path.join(tmpDir, 'log.md'), 'utf8');
       const lines = logContent.trim().split('\n');
 
-      // Header is 3 lines (# Bundle Update Log, empty line, table header, table separator = 4 lines total)
-      // Exactly 1 appended row must exist; no additional rows injected
-      const dataRows = lines.filter((l) => l.startsWith('| 20'));
-      expect(dataRows).toHaveLength(1);
-      expect(dataRows[0]).toContain('Fake title"');
-      expect(dataRows[0]).toContain('\\| Injected Log Row \\|');
+      // Exactly 1 date heading and 1 bullet line must exist; no forged headings or rows injected
+      const dateHeadings = lines.filter((l) => l.startsWith('## '));
+      const bulletRows = lines.filter((l) => l.startsWith('* '));
+      expect(dateHeadings).toHaveLength(1);
+      expect(bulletRows).toHaveLength(1);
+      expect(bulletRows[0]).toContain('Fake title"');
+      expect(bulletRows[0]).toContain('Injected Log Row');
     });
 
-    it('sanitizes Markdown table cells in generateIndexMarkdown', () => {
+    it('sanitizes Markdown list entries in generateIndexMarkdown (§8)', () => {
       const markdown = generateIndexMarkdown({
         subdirs: ['sub|dir\nbreak'],
         concepts: [
@@ -80,14 +81,14 @@ describe('Security & Architecture Audit Verification', () => {
         ],
       });
 
-      expect(markdown).toContain('[Concept \\| Break Row]');
+      expect(markdown).toContain('[Concept \\| Break Row](concept-1.md)');
       expect(markdown).toContain('Desc with \\| pipe and newline');
-      expect(markdown).toContain('[sub\\|dir break/]');
-      // Ensure all rows have correct table pipe structure
-      const tableLines = markdown
+      expect(markdown).toContain('* [sub\\|dir break](sub%7Cdir%20break/)');
+      // Ensure each bullet item stays on a single line (no newline injection)
+      const bulletLines = markdown
         .split('\n')
-        .filter((l) => l.startsWith('| ['));
-      expect(tableLines).toHaveLength(1);
+        .filter((l) => l.startsWith('* '));
+      expect(bulletLines).toHaveLength(2);
     });
   });
 

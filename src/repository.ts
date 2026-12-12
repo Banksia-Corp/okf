@@ -1,5 +1,5 @@
 /**
- * @fileoverview Universal decoupled repository abstraction and in-memory implementation for OKF concepts.
+ * @fileoverview Universal decoupled repository abstraction and in-memory implementation for OKF v0.3 concepts.
  *
  * Provides storage-agnostic I/O contracts ({@link Repository} and {@link QueryableRepository})
  * ensuring core business logic remains independent from physical filesystems or cloud backends.
@@ -7,79 +7,28 @@
  * @packageDocumentation
  */
 
-import { Concept } from './schema.js';
+import type { Concept } from './schema.js';
+import type { ConceptFilter } from './filter.js';
+import { filterConcepts } from './filter.js';
 import { parseConceptContent } from './parser.js';
-import { filterConcepts } from './graph.js';
 
-/**
- * Filter predicate parameters used when querying concepts from a repository.
- */
-export interface ConceptFilter {
-  /** Filter by one or more concept types (e.g. `'concept'`, `'architecture'`). */
-  type?: string | string[];
-  /** Filter by tags; matches if the concept contains any of the specified tags. */
-  tags?: string[];
-  /** Filter by lifecycle status. */
-  status?: 'active' | 'draft' | 'deprecated' | 'archived';
-  /** Filter by derived verification trust tier. */
-  trustTier?: 'unverified' | 'machine-confirmed' | 'human-reviewed';
-  /**
-   * Filter by freshness; `true` returns only fresh concepts, `false` returns only stale concepts.
-   */
-  stale?: boolean;
-}
+export type { ConceptFilter };
 
 /**
  * Core I/O interface abstracting document storage and directory listing.
  */
 export interface Repository {
-  /**
-   * Reads raw content of a concept file at the specified subpath.
-   *
-   * @param path - Relative path to the concept document.
-   * @returns Raw string content.
-   * @throws Error if concept does not exist.
-   */
+  /** Reads raw UTF-8 content of a file at the specified relative path. */
   readConcept(path: string): Promise<string>;
-
-  /**
-   * Writes raw string content to a concept file at the specified subpath.
-   *
-   * @param path - Relative path to write.
-   * @param content - Document content string.
-   */
+  /** Writes raw UTF-8 content to a file at the specified relative path. */
   writeConcept(path: string, content: string): Promise<void>;
-
-  /**
-   * Checks whether a concept exists at the given relative path.
-   *
-   * @param path - Relative path to check.
-   * @returns `true` if document exists, `false` otherwise.
-   */
+  /** Checks whether a file exists at the given relative path. */
   exists(path: string): Promise<boolean>;
-
-  /**
-   * Lists relative paths to concept documents within an optional subdirectory.
-   * Excludes index and log files.
-   *
-   * @param subpath - Subdirectory path to scope listing to.
-   * @returns Sorted array of relative concept file paths.
-   */
+  /** Lists relative paths to `.md` files directly within `subpath`, excluding reserved and hidden files. */
   listConcepts(subpath?: string): Promise<string[]>;
-
-  /**
-   * Lists immediate child subdirectories within a directory path.
-   *
-   * @param subpath - Subdirectory path to inspect.
-   * @returns Sorted array of subdirectory names.
-   */
+  /** Lists immediate non-hidden child subdirectory names within `subpath`. */
   listSubdirectories(subpath?: string): Promise<string[]>;
-
-  /**
-   * Deletes a concept file at the specified path if supported.
-   *
-   * @param path - Relative path of the concept to delete.
-   */
+  /** Deletes a file at the specified path if supported. */
   deleteConcept?(path: string): Promise<void>;
 }
 
@@ -87,13 +36,23 @@ export interface Repository {
  * Extended repository abstraction supporting direct concept querying and filtering.
  */
 export interface QueryableRepository extends Repository {
-  /**
-   * Queries and returns parsed concepts matching the provided {@link ConceptFilter}.
-   *
-   * @param filter - Query criteria.
-   * @returns Filtered array of {@link Concept} objects.
-   */
+  /** Queries and returns parsed concepts matching the provided {@link ConceptFilter}. */
   queryConcepts(filter: ConceptFilter): Promise<Concept[]>;
+}
+
+/**
+ * Checks whether a bundle-relative path contains any dot-prefixed segment (§3.2 rule 4).
+ */
+function hasHiddenSegment(filepath: string): boolean {
+  return filepath.split('/').some((seg) => seg.startsWith('.'));
+}
+
+/**
+ * Checks whether a filename is reserved by OKF (`index.md` or `log.md`, §3.1).
+ */
+function isReservedFilename(filepath: string): boolean {
+  const base = filepath.includes('/') ? filepath.split('/').pop()! : filepath;
+  return base === 'index.md' || base === 'log.md';
 }
 
 /**
@@ -106,14 +65,7 @@ export class InMemoryRepository implements QueryableRepository {
   /**
    * Creates a new `InMemoryRepository` optionally pre-populated with files.
    *
-   * @param initialFiles - Key-value map of normalized filepaths to string contents.
-   *
-   * @example
-   * ```ts
-   * const repo = new InMemoryRepository({
-   *   'concepts/arch.md': '---\ntype: architecture\n---\n# Arch',
-   * });
-   * ```
+   * @param initialFiles - Map of relative file paths to raw file contents.
    */
   constructor(initialFiles?: Record<string, string>) {
     if (initialFiles) {
@@ -145,13 +97,7 @@ export class InMemoryRepository implements QueryableRepository {
     return safe.join('/');
   }
 
-  /**
-   * Reads raw content of a stored file.
-   *
-   * @param path - Stored file path.
-   * @returns Raw file text.
-   * @throws Error if path is not stored.
-   */
+  /** Reads raw content of a stored file. Throws if not found. */
   async readConcept(path: string): Promise<string> {
     const normalized = this.normalizePath(path);
     const content = this.files.get(normalized);
@@ -161,45 +107,30 @@ export class InMemoryRepository implements QueryableRepository {
     return content;
   }
 
-  /**
-   * Stores raw content at the given path.
-   *
-   * @param path - File path to store under.
-   * @param content - File content.
-   */
+  /** Stores raw content at the given path. */
   async writeConcept(path: string, content: string): Promise<void> {
     this.files.set(this.normalizePath(path), content);
   }
 
-  /**
-   * Checks if a file exists in the in-memory map.
-   *
-   * @param path - File path to check.
-   * @returns `true` if stored, `false` otherwise.
-   */
+  /** Checks whether a file is stored at the given path. */
   async exists(path: string): Promise<boolean> {
     return this.files.has(this.normalizePath(path));
   }
 
-  /**
-   * Lists all concept files directly within `subpath` (non-recursive).
-   *
-   * @param subpath - Directory path scope.
-   * @returns Sorted array of concept file paths.
-   */
+  /** Lists non-reserved, non-hidden `.md` files directly within `subpath`. */
   async listConcepts(subpath: string = ''): Promise<string[]> {
     const normSubpath = subpath ? this.normalizePath(subpath) : '';
     const prefix = normSubpath ? `${normSubpath}/` : '';
     const results: string[] = [];
 
     for (const key of this.files.keys()) {
+      if (hasHiddenSegment(key)) continue;
       if (prefix && !key.startsWith(prefix)) continue;
       const relative = prefix ? key.slice(prefix.length) : key;
       if (
         !relative.includes('/') &&
         relative.endsWith('.md') &&
-        relative !== 'index.md' &&
-        relative !== 'log.md'
+        !isReservedFilename(relative)
       ) {
         results.push(key);
       }
@@ -208,27 +139,18 @@ export class InMemoryRepository implements QueryableRepository {
     return results.sort();
   }
 
-  /**
-   * Lists immediate child subdirectories within `subpath`.
-   *
-   * @param subpath - Directory path scope.
-   * @returns Sorted array of subdirectory names.
-   */
+  /** Lists immediate non-hidden child subdirectory names within `subpath`. */
   async listSubdirectories(subpath: string = ''): Promise<string[]> {
     const normSubpath = subpath ? this.normalizePath(subpath) : '';
     const prefix = normSubpath ? `${normSubpath}/` : '';
     const subdirs = new Set<string>();
 
     for (const key of this.files.keys()) {
+      if (hasHiddenSegment(key)) continue;
       if (prefix && !key.startsWith(prefix)) continue;
       const relative = prefix ? key.slice(prefix.length) : key;
       const parts = relative.split('/');
-      if (
-        parts.length > 1 &&
-        parts[0] &&
-        !parts[0].startsWith('.') &&
-        !key.startsWith('.')
-      ) {
+      if (parts.length > 1 && parts[0]) {
         subdirs.add(parts[0]);
       }
     }
@@ -236,25 +158,20 @@ export class InMemoryRepository implements QueryableRepository {
     return Array.from(subdirs).sort();
   }
 
-  /**
-   * Deletes a concept from the in-memory map.
-   *
-   * @param path - Path of concept to remove.
-   */
+  /** Deletes a stored file by path. */
   async deleteConcept(path: string): Promise<void> {
     this.files.delete(this.normalizePath(path));
   }
 
-  /**
-   * Parses all in-memory concepts and filters them using {@link filterConcepts}.
-   *
-   * @param filter - Concept filtering criteria.
-   * @returns Filtered array of concepts.
-   */
+  /** Parses all in-memory concept files and filters them using {@link filterConcepts}. */
   async queryConcepts(filter: ConceptFilter): Promise<Concept[]> {
     const concepts: Concept[] = [];
     for (const [key, content] of this.files.entries()) {
-      if (!key.endsWith('.md') || key === 'index.md' || key === 'log.md') {
+      if (
+        !key.endsWith('.md') ||
+        isReservedFilename(key) ||
+        hasHiddenSegment(key)
+      ) {
         continue;
       }
       const res = parseConceptContent(content, key);

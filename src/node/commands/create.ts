@@ -7,7 +7,7 @@
 import { defineCommand } from 'citty';
 import path from 'node:path';
 import { Client } from '../../client.js';
-import { ActorSchema } from '../../schema.js';
+import { ActorSchema, KNOWN_STATUSES, KnownStatus } from '../../schema.js';
 import { loadConfig } from '../config-loader.js';
 import { resolveDefaultActor, setCliExitCode } from './common.js';
 
@@ -43,12 +43,16 @@ export const createCommand = defineCommand({
     },
     status: {
       type: 'string',
-      description:
-        "Status: active | draft | deprecated | archived (default: 'active')",
+      description: "Status: draft | stable | deprecated (default: 'stable')",
+    },
+    'superseded-by': {
+      type: 'string',
+      description: 'Replacement concept path (for deprecated concepts)',
     },
     'stale-after': {
       type: 'string',
-      description: 'Stale expiration date (YYYY-MM-DD)',
+      description:
+        'Stale expiration instant (YYYY-MM-DD or RFC 3339 date-time)',
     },
     resource: {
       type: 'string',
@@ -133,24 +137,16 @@ export const createCommand = defineCommand({
           .filter(Boolean)
       : undefined;
 
-    const validStatuses = [
-      'active',
-      'draft',
-      'deprecated',
-      'archived',
-    ] as const;
-    let status: (typeof validStatuses)[number] | undefined;
+    let status: KnownStatus | undefined;
     if (args.status) {
-      if (
-        !validStatuses.includes(args.status as (typeof validStatuses)[number])
-      ) {
+      if (!(KNOWN_STATUSES as readonly string[]).includes(args.status)) {
         console.error(
-          `Error: Invalid status '${args.status}'. Must be one of: ${validStatuses.join(', ')}`
+          `Error: Invalid status '${args.status}'. Must be one of: ${KNOWN_STATUSES.join(', ')}`
         );
         setCliExitCode(1);
         return 1;
       }
-      status = args.status as (typeof validStatuses)[number];
+      status = args.status as KnownStatus;
     }
 
     try {
@@ -161,6 +157,7 @@ export const createCommand = defineCommand({
         description: args.desc,
         tags,
         status,
+        superseded_by: args['superseded-by'],
         stale_after: args['stale-after'],
         resource: args.resource,
         body: args.body,
@@ -178,7 +175,7 @@ export const createCommand = defineCommand({
         const actorRes = ActorSchema.safeParse(actor);
         if (!actorRes.success) {
           console.error(
-            `Error: Invalid actor '${actor}'. Actor must follow <role>/<version>, human:<id>, or process:<id>`
+            `Error: Invalid actor '${actor}'. Actor must follow <producer>/<version> or <scheme>:<id>`
           );
           setCliExitCode(1);
           return 1;

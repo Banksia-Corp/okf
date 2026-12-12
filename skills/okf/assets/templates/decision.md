@@ -5,14 +5,14 @@ description: Short description of the architectural or engineering decision.
 tags:
   - adr
   - architecture
-status: active
+status: stable
 ---
 
 # Architectural Decision Record Title
 
 ## Status
 
-Active (Approved)
+Stable (Approved)
 
 ## Context
 

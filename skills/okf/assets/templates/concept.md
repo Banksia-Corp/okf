@@ -4,7 +4,7 @@ title: Title of Concept
 description: A concise summary of this concept's purpose and architecture.
 tags:
   - general
-status: active
+status: stable
 ---
 
 # Title of Concept

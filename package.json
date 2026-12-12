@@ -1,7 +1,7 @@
 {
   "name": "@banksia/okf",
   "version": "0.3.0",
-  "description": "Open Knowledge Format (OKF v0.2) universal SDK and Node.js adapter",
+  "description": "Open Knowledge Format (OKF v0.3) universal SDK and Node.js adapter",
   "repository": {
     "type": "git",
     "url": "https://github.com/Banksia-Corp/okf"

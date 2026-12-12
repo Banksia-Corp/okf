@@ -42,10 +42,11 @@ describe('InMemoryRepository', () => {
     expect(await repo.readConcept('item.md')).toBe('updated draft');
   });
 
-  it('lists concepts in root while excluding index.md and log.md', async () => {
+  it('lists concepts in root while excluding index.md, log.md, and dot-prefixed files (§3.1, §3.2)', async () => {
     const repo = new InMemoryRepository({
       'a.md': 'concept a',
       'b.md': 'concept b',
+      '.hidden.md': 'hidden file',
       'index.md': 'directory index',
       'log.md': 'audit log',
       'notes.txt': 'non-markdown',

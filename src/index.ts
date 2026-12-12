@@ -1,5 +1,5 @@
 /**
- * @fileoverview `@banksia/okf` — Universal Open Knowledge Format (OKF v0.2) Core SDK.
+ * @fileoverview `@banksia/okf` — Universal Open Knowledge Format (OKF v0.3) Core SDK.
  *
  * This entrypoint exports the universal, runtime-agnostic core of OKF. It contains zero Node-specific
  * dependencies and is compatible with modern browsers, Cloudflare Workers, Edge runtimes, Deno, and Node.js.
@@ -17,6 +17,7 @@
  */
 
 export * from './schema.js';
+export * from './filter.js';
 export * from './parser.js';
 export * from './repository.js';
 export * from './graph.js';
