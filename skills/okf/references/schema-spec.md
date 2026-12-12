@@ -1,36 +1,34 @@
-# OKF v0.2 Frontmatter Metadata Specification
+# OKF v0.3 Frontmatter Metadata Specification
 
-This reference document defines the complete schema specification for Open Knowledge Format (OKF v0.2) frontmatter headers.
+This reference document defines the schema specification for Open Knowledge Format (OKF v0.3) concept frontmatter and bundle-root metadata.
 
 ---
 
 ## Frontmatter Schema Overview
 
-OKF concepts embed YAML frontmatter delimited by `---` at the beginning of Markdown files.
+OKF concepts embed YAML 1.2 frontmatter delimited by `---` at the beginning of UTF-8 Markdown files.
 
 ```yaml
 ---
-type: concept
-title: Knowledge Graph Navigation
-description: Core traversal abstractions for bidirectional concept relationships.
-resource: urn:okf:core:graph
-tags:
-  - architecture
-  - graph
-status: active
-stale_after: 2027-12-31
-actor: human:luis
+type: Metric
+title: Revenue
+description: Recognized revenue for a fiscal year.
+resource: https://console.cloud.google.com/bigquery?p=acme&d=sales&t=orders
+tags: [finance, revenue]
+status: stable
+stale_after: '2026-12-31T00:00:00Z'
 sources:
-  - resource: https://github.com/Banksia-Corp/okf
-    title: OKF Repository
-    usage_count: 5
-generated:
-  by: agent/v1.0.0
-  at: 2026-10-05T12:00:00Z
+  - id: rev-policy
+    resource: https://wiki.acme/finance/revenue-recognition
+    title: Revenue recognition policy
+    author: 'team:finance-fpa'
+    usage_count: 5000
+    last_modified: '2026-06-18T00:00:00Z'
+usage_window: { from: '2026-06-01T00:00:00Z', to: '2026-06-30T00:00:00Z' }
+generated: { by: reference_agent/gemini-2.5-pro, at: '2026-06-20T14:00:00Z' }
 verified:
-  - by: human:reviewer
-    at: 2026-10-05T14:30:00Z
-    tier: human-reviewed
+  - { by: 'human:ahormati', at: '2026-06-25T09:00:00Z' }
+x-acme-owner: finance
 ---
 ```
 
@@ -40,72 +38,61 @@ verified:
 
 ### 1. `type` (string, required)
 
-The functional classifier of the document.
+The only key that is always required. Identifies the kind of concept (e.g. `BigQuery Table`, `Metric`, `Playbook`, `Attested Computation`). Consumers MUST accept unknown types.
 
-- Common values: `'concept'`, `'architecture'`, `'decision'`, `'Attested Computation'`.
-- Default: `'concept'`.
+### 2. `title`, `description`, `resource`, `tags` (optional)
 
-### 2. `title` (string, optional)
+- `title` (string): Human-readable display name.
+- `description` (string): One-sentence summary used by `index.md` generators and previews.
+- `resource` (string): Canonical URI or in-bundle path (§6.2) of the underlying asset.
+- `tags` (string[]): Cross-cutting keywords. Consumers accept a scalar string as a 1-item list without splitting on commas.
 
-Human-readable title for the concept document. Rendered in headers and directory index tables.
+### 3. `status` & `superseded_by` (§5.4)
 
-### 3. `description` (string, optional)
+- `status` (string, default `'stable'`): `draft | stable | deprecated`. Unknown values are preserved and treated as non-`stable`.
+- `superseded_by` (string, optional): In-bundle path (§6.2) to the replacement concept when `status: deprecated`.
 
-One or two sentence summary of the concept's scope, purpose, or conclusions.
+### 4. `stale_after` (§5.5)
 
-### 4. `status` (string enum, optional, default: `'active'`)
+RFC 3339 `date-time` with offset (e.g. `"2026-12-31T00:00:00Z"`) or `YYYY-MM-DD` (interpreted as start of that day in UTC, `T00:00:00Z`). A concept is stale when `now >= stale_after`.
 
-The lifecycle phase of the concept:
+### 5. `sources` & `usage_window` (§5.1)
 
-- `active`: Currently valid and actively maintained.
-- `draft`: Incomplete work in progress.
-- `deprecated`: Obsolete or superseded by another concept.
-- `archived`: Historical record preserved for auditing but no longer applicable.
+- `sources`: List of `{ resource (required), id?, title?, author?: Actor, usage_count?: integer >= 0, last_modified?: Timestamp, usage_window? }`.
+- `usage_window`: Sibling of `sources` with `{ from?, to? }` (RFC 3339 timestamps). Individual source entries may override it.
+- Per-claim attribution in body uses Markdown footnotes matching `sources[].id` (`[^rev-policy]`).
 
-### 5. `stale_after` (string, optional)
+### 6. `generated` & `verified` (§5.2, §5.3)
 
-Calendar expiration date in strict format: `YYYY-MM-DD` (e.g. `2027-06-30`). Concepts past this date trigger stale warnings during validation audits.
+- `generated`: `{ by: Actor, at?: Timestamp }` — records the actor and instant of the last meaningful content change.
+- `verified`: Single `{ by: Actor, at: Timestamp }` or array of entries.
+- **Trust tiers (§5.3)**: Computed strictly from **current** events (`verified[].at >= generated.at` or `generated.at` absent):
+  - No current events → `unverified`
+  - Current non-`human:` events only (including `team:` and `process:`) → `machine-confirmed`
+  - At least one current `human:<id>` event → `human-reviewed`
 
-### 6. `resource` (string, optional)
+### 7. Actor Convention (§7)
 
-Canonical URI or URN identifying the concept across organizations and external registries (e.g., `urn:okf:core:engine`).
+Identity fields (`generated.by`, `verified[].by`, `sources[].author`) follow one of two forms:
 
-### 7. `tags` (array of strings, optional)
+- `<producer>/<version>` for agents and tools (e.g. `reference_agent/gemini-2.5-pro`, `agent/v1.0.0`).
+- `<scheme>:<id>` for other actors: `human:<id>` (person), `team:<id>` (group), `process:<id>` (automated process), or custom producer schemes (accepted as non-human).
 
-Categorical keywords used for indexing and graph filtering.
+Only `human:` grants the `human-reviewed` trust tier (`team:` yields `machine-confirmed`).
 
-### 8. `actor` (string, optional)
+### 8. Extension Keys (§4.1)
 
-The identifier of the initiating or editing author.
-Must match one of three formats:
+Extension keys are permitted at **all levels** (top-level and inside nested mappings). Producers SHOULD prefix custom keys with `x-<producer>-<name>`.
 
-- `<role>/v<version>` (e.g., `agent/v1.0.0`, `reviewer/v2`)
-- `human:<id>` (e.g., `human:luis`)
-- `process:<id>` (e.g., `process:ci-build`)
+### 9. Bundle-Root `index.md` Metadata (§8.1)
 
-### 9. `sources` (array of Source objects, optional)
+A bundle-root `index.md` MAY include optional YAML frontmatter:
 
-External citations, datasets, or documentation references.
-
-- `resource` (string, required): URI or file path.
-- `id` (string, optional): Unique citation key.
-- `title` (string, optional): Title of the cited work.
-- `author` (string, optional): Author or organization.
-- `usage_count` (integer >= 0, optional): Query count.
-- `last_modified` (string, optional): Date/timestamp.
-- `usage_window` (object, optional): `{ start?: string, end?: string }`.
-
-### 10. `generated` (object, optional)
-
-Provenance tracking for automated synthesis:
-
-- `by` (Actor string, required): Actor ID of synthesizing agent/process.
-- `at` (ISO-8601 string, required): Timestamp of generation.
-
-### 11. `verified` (Verified object or array of objects, optional)
-
-Verification and attestation history:
-
-- `by` (Actor string, required): Actor ID.
-- `at` (ISO-8601 string, required): Timestamp.
-- `tier` (enum, optional): `unverified` | `machine-confirmed` | `human-reviewed`.
+```yaml
+---
+okf_version: '0.3'
+title: Acme finance
+description: Income-statement metrics and sanctioned computations.
+license: CC-BY-4.0
+---
+```

@@ -4,7 +4,7 @@ Welcome to `@banksia/okf`! This file defines the repository conventions, quality
 
 ## Repository Overview
 
-`@banksia/okf` is the standalone implementation of the **Open Knowledge Format (OKF v0.2)** universal SDK, knowledge graph traversal engine, and Node.js adapter.
+`@banksia/okf` is the standalone implementation of the **Open Knowledge Format (OKF v0.3)** universal SDK, knowledge graph traversal engine, and Node.js adapter.
 
 - **Universal Core**: Runtime-agnostic code lives under `src/` (zero Node-specific imports, compatible with browsers, Cloudflare Workers, Edge runtimes, and Node.js).
 - **Node.js Adapter**: Node-specific implementations (file-system repository, logger, CLI runner) live strictly under `src/node/` and export as `@banksia/okf/node`.
