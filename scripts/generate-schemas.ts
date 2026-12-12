@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { FrontmatterSchema } from '../src/schema.js';
+import { BundleMetadataSchema, FrontmatterSchema } from '../src/schema.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,13 +12,13 @@ if (!fs.existsSync(distDir)) {
   fs.mkdirSync(distDir, { recursive: true });
 }
 
-// Generate Frontmatter Schema aligned with SchemaStore okf-0.2.json
+// Generate Frontmatter Schema aligned with OKF v0.3
 const frontmatterJsonSchema = z.toJSONSchema(FrontmatterSchema, {
   target: 'jsonSchema2020-12',
   unrepresentable: 'any',
 });
 
-// Generate Full OKF Document / Graph Schema
+// Generate Full OKF Concept Document Schema
 const conceptJsonSchema = z.toJSONSchema(
   z.object({
     id: z.string(),
@@ -32,6 +32,12 @@ const conceptJsonSchema = z.toJSONSchema(
   }
 );
 
+// Generate Bundle Metadata Schema for bundle-root index.md (§8.1)
+const bundleMetadataJsonSchema = z.toJSONSchema(BundleMetadataSchema, {
+  target: 'jsonSchema2020-12',
+  unrepresentable: 'any',
+});
+
 fs.writeFileSync(
   path.join(distDir, 'okf-frontmatter.schema.json'),
   JSON.stringify(frontmatterJsonSchema, null, 2),
@@ -44,4 +50,10 @@ fs.writeFileSync(
   'utf8'
 );
 
-console.log('[OKF] Codified JSON Schemas generated in dist/');
+fs.writeFileSync(
+  path.join(distDir, 'okf-bundle-metadata.schema.json'),
+  JSON.stringify(bundleMetadataJsonSchema, null, 2),
+  'utf8'
+);
+
+console.log('[OKF] Codified OKF v0.3 JSON Schemas generated in dist/');
