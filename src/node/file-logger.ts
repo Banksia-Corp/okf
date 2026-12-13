@@ -10,7 +10,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AuditLogger, LogEntry } from '../logger.js';
-import { sanitizeMarkdownCell } from '../schema.js';
+import {
+  encodeMarkdownUrlPath,
+  formatMarkdownCodeSpan,
+  sanitizeMarkdownCell,
+  sanitizeMarkdownLabel,
+} from '../markdown.js';
 
 /**
  * Maps an action verb into a conventional bold label prefix (§9).
@@ -56,12 +61,20 @@ export class NodeFileAuditLogger implements AuditLogger {
     await fs.mkdir(this.baseDir, { recursive: true });
 
     const dateStr = extractDateHeading(entry.timestamp);
-    const actor = sanitizeMarkdownCell(entry.actor);
+    const actorCode = formatMarkdownCodeSpan(entry.actor);
     const actionLabel = sanitizeMarkdownCell(formatActionLabel(entry.action));
-    const target = sanitizeMarkdownCell(entry.target);
+    const targetLabel = sanitizeMarkdownLabel(entry.target);
+    const targetUrl = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(entry.target.trim())
+      ? entry.target
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .replace(/ /g, '%20')
+          .replace(/\(/g, '%28')
+          .replace(/\)/g, '%29')
+      : encodeMarkdownUrlPath(entry.target);
     const summary = sanitizeMarkdownCell(entry.summary);
 
-    const bullet = `* **${actionLabel}**: ${summary} ([${target}](${target})) by \`${actor}\`.`;
+    const bullet = `* **${actionLabel}**: ${summary} ([${targetLabel}](${targetUrl})) by ${actorCode}.`;
 
     let existing = '';
     try {

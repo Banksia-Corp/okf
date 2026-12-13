@@ -51,7 +51,7 @@ export interface KnowledgeGraph {
 export interface BuildGraphOptions {
   /**
    * Declared bundle `okf_version` (from bundle-root `index.md`).
-   * When absent or `<= '0.2'`, bare path fields fall back to bundle-root resolution (§12.1).
+   * When absent or `< '0.3'`, bare path fields fall back to bundle-root resolution (§12.1).
    */
   okfVersion?: string;
 }
@@ -250,7 +250,10 @@ function extractPathFields(
   };
 
   add('resource', fm.resource);
-  add('superseded_by', fm.superseded_by);
+  // §5.4: superseded_by is only meaningful for deprecated concepts
+  if (fm.status === 'deprecated') {
+    add('superseded_by', fm.superseded_by);
+  }
   add('computation', fm.computation);
   add('executor.resource', fm.executor?.resource);
   add('attester.resource', fm.attester?.resource);
@@ -262,6 +265,19 @@ function extractPathFields(
   }
 
   return fields;
+}
+
+/**
+ * Parses `<major>.<minor>` from `okfVersion` and enables v0.2 bare-path fallback
+ * when the version is absent or `< 0.3` (§12.1).
+ */
+function shouldAllowV2Fallback(okfVersion?: string): boolean {
+  if (!okfVersion || okfVersion.trim() === '') return true;
+  const match = okfVersion.trim().match(/^v?(\d+)\.(\d+)(?:[.-].*)?$/i);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major === 0 && minor < 3;
 }
 
 /**
@@ -285,10 +301,7 @@ export function buildGraph(
     }
   }
 
-  const allowV2Fallback =
-    !options?.okfVersion ||
-    options.okfVersion === '0.2' ||
-    options.okfVersion === '0.1';
+  const allowV2Fallback = shouldAllowV2Fallback(options?.okfVersion);
 
   const edges: GraphEdge[] = [];
   const edgeSet = new Set<string>();

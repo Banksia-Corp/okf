@@ -123,9 +123,6 @@ okf graph docs/concepts --json
 5. **Non-Concept `.md` Files (§3.2)**:
    - `.md` files without frontmatter or without `type` (such as `README.md`, `AGENTS.md`, `SKILL.md`) are not concepts. Consumers skip them and `okf validate` warns without failing bundle conformance.
 
-6. **Universal Core Decoupling**:
-   - Universal OKF core (`src/`) has zero Node.js dependencies (`node:fs`, `node:path`). All file I/O operations must use the repository abstraction or Node adapter (`@banksia/okf/node`).
-
 ---
 
 ## Step-by-Step Execution Checklist for Agents

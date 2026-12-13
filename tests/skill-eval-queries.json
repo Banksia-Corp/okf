@@ -11,7 +11,7 @@
       "intent": "Frontmatter metadata validation"
     },
     {
-      "query": "Can you generate a directory navigation index.md table for docs/concepts?",
+      "query": "Can you generate a directory navigation index.md list for docs/concepts?",
       "should_trigger": true,
       "intent": "Directory index generation"
     },
@@ -63,7 +63,7 @@
   ],
   "validation": [
     {
-      "query": "Create a new architecture concept with status active and actor human:alex",
+      "query": "Create a new architecture concept with status stable and actor human:alex",
       "should_trigger": true,
       "intent": "Typed frontmatter concept scaffolding with status and actor"
     },
@@ -78,7 +78,7 @@
       "intent": "OKF computational attestation evaluation"
     },
     {
-      "query": "We need to structure our engineering documentation with typed frontmatter and bidirectional concept links",
+      "query": "We need to structure our engineering documentation with typed frontmatter and directed concept links",
       "should_trigger": true,
       "intent": "Implicit OKF knowledge graph structuring"
     },

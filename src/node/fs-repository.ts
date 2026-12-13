@@ -13,7 +13,12 @@ import path from 'node:path';
 import { Concept } from '../schema.js';
 import { parseConceptContent } from '../parser.js';
 import { filterConcepts } from '../graph.js';
-import { QueryableRepository, ConceptFilter } from '../repository.js';
+import {
+  type ConceptFilter,
+  type QueryableRepository,
+  hasHiddenSegment,
+  isReservedFilename,
+} from '../repository.js';
 
 /**
  * Node.js filesystem repository backed by a designated root base directory.
@@ -48,11 +53,18 @@ export class FileSystemRepository implements QueryableRepository {
    * @returns Fully resolved filesystem path.
    * @throws Error if subpath escapes `baseDir` or traverses a symlink outside `baseDir`.
    */
+  private normalizeSubpath(subpath: string): string {
+    return subpath
+      ? subpath
+          .replace(/\\/g, '/')
+          .replace(/^(\.\/|\.$)/, '')
+          .replace(/^\/+/, '')
+          .replace(/\/+$/, '')
+      : '';
+  }
+
   private resolvePath(subpath: string): string {
-    const normalized = subpath
-      .replace(/\\/g, '/')
-      .replace(/^(\.\/|\.$)/, '')
-      .replace(/^\/+/, '');
+    const normalized = this.normalizeSubpath(subpath);
     const full = path.resolve(this.baseDir, normalized);
     const rel = path.relative(this.baseDir, full);
     if (rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -130,23 +142,20 @@ export class FileSystemRepository implements QueryableRepository {
   async listConcepts(subpath: string = ''): Promise<string[]> {
     const targetDir = this.resolvePath(subpath);
     try {
+      const cleanSubpath = this.normalizeSubpath(subpath);
+      if (hasHiddenSegment(cleanSubpath)) {
+        return [];
+      }
+
       const entries = await fs.readdir(targetDir, { withFileTypes: true });
       const results: string[] = [];
-      const cleanSubpath = subpath
-        ? subpath
-            .replace(/\\/g, '/')
-            .replace(/^(\.\/|\.$)/, '')
-            .replace(/^\/+/, '')
-            .replace(/\/+$/, '')
-        : '';
 
       for (const entry of entries) {
         if (
           entry.isFile() &&
-          !entry.name.startsWith('.') &&
+          !hasHiddenSegment(entry.name) &&
           entry.name.endsWith('.md') &&
-          entry.name !== 'index.md' &&
-          entry.name !== 'log.md'
+          !isReservedFilename(entry.name)
         ) {
           const rel = cleanSubpath
             ? `${cleanSubpath}/${entry.name}`
@@ -171,11 +180,16 @@ export class FileSystemRepository implements QueryableRepository {
   async listSubdirectories(subpath: string = ''): Promise<string[]> {
     const targetDir = this.resolvePath(subpath);
     try {
+      const cleanSubpath = this.normalizeSubpath(subpath);
+      if (hasHiddenSegment(cleanSubpath)) {
+        return [];
+      }
+
       const entries = await fs.readdir(targetDir, { withFileTypes: true });
       const subdirs: string[] = [];
 
       for (const entry of entries) {
-        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+        if (entry.isDirectory() && !hasHiddenSegment(entry.name)) {
           subdirs.push(entry.name);
         }
       }

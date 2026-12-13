@@ -18,7 +18,11 @@ import {
 import type { ConceptFilter } from './filter.js';
 import { filterConcepts } from './filter.js';
 import { Parser, GrayMatterParser } from './parser.js';
-import type { Repository } from './repository.js';
+import {
+  type Repository,
+  hasHiddenSegment,
+  isReservedFilename,
+} from './repository.js';
 import {
   BuildGraphOptions,
   KnowledgeGraph,
@@ -100,13 +104,31 @@ export class Client {
   }
 
   /**
+   * Validates that a concept path does not target a reserved OKF filename (`index.md`, `log.md`, §3.1)
+   * or traverse a dot-prefixed hidden path segment (§3.2).
+   */
+  private assertConceptPath(filepath: string): void {
+    if (isReservedFilename(filepath)) {
+      throw new Error(
+        `Reserved OKF filename cannot be accessed as a concept: ${filepath} (§3.1)`
+      );
+    }
+    if (hasHiddenSegment(filepath)) {
+      throw new Error(
+        `Dot-prefixed hidden path cannot be accessed as a concept: ${filepath} (§3.2)`
+      );
+    }
+  }
+
+  /**
    * Reads, parses, and validates a concept document from the repository.
    *
    * @param path - Relative file path to the concept document.
    * @returns A promise resolving to the validated {@link Concept}.
-   * @throws Error if the document cannot be found or fails schema validation.
+   * @throws Error if the path is reserved/hidden, cannot be found, or fails schema validation.
    */
   async getConcept(path: string): Promise<Concept> {
+    this.assertConceptPath(path);
     const content = await this.repository.readConcept(path);
     const res = this.parser.parse(content, path);
     if (!res.valid || !res.concept) {
@@ -123,6 +145,7 @@ export class Client {
    * @param concept - The concept object to persist.
    */
   async saveConcept(concept: Concept): Promise<void> {
+    this.assertConceptPath(concept.filepath);
     const raw = this.parser.stringify(concept);
     await this.repository.writeConcept(concept.filepath, raw);
     this.clearCache();
@@ -133,9 +156,10 @@ export class Client {
    *
    * @param options - Concept creation parameters.
    * @returns A promise resolving to the newly created {@link Concept}.
-   * @throws Error if the file exists (without `force`) or frontmatter validation fails.
+   * @throws Error if the path is reserved/hidden, the file exists (without `force`), or frontmatter validation fails.
    */
   async createConcept(options: CreateConceptOptions): Promise<Concept> {
+    this.assertConceptPath(options.filepath);
     const exists = await this.repository.exists(options.filepath);
     if (exists && !options.force) {
       throw new Error(`Concept file already exists: ${options.filepath}`);

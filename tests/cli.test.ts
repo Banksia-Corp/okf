@@ -213,6 +213,36 @@ license: CC-BY-4.0
       expect(updated).toContain('* [Revenue](revenue.md) - Annual revenue.');
     });
 
+    it('preserves empty frontmatter blocks (---\\n---) in index.md on regeneration', async () => {
+      await fs.writeFile(path.join(tmpDir, 'index.md'), '---\n---\n# Old\n');
+      await fs.writeFile(
+        path.join(tmpDir, 'doc.md'),
+        '---\ntype: concept\ntitle: Doc\n---\nBody'
+      );
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code = await runCli(['index', tmpDir]);
+      logSpy.mockRestore();
+
+      expect(code).toBe(0);
+      const updated = await fs.readFile(path.join(tmpDir, 'index.md'), 'utf8');
+      expect(updated.startsWith('---\n---\n\n')).toBe(true);
+      expect(updated).toContain('* [Doc](doc.md)');
+
+      // Re-index when body also contains a markdown horizontal rule (---)
+      await fs.writeFile(
+        path.join(tmpDir, 'index.md'),
+        '---\n---\n\n# Old\n\n---\n'
+      );
+      const logSpy2 = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const code2 = await runCli(['index', tmpDir]);
+      logSpy2.mockRestore();
+
+      expect(code2).toBe(0);
+      const updated2 = await fs.readFile(path.join(tmpDir, 'index.md'), 'utf8');
+      expect(updated2).toBe('---\n---\n\n# Concepts\n\n* [Doc](doc.md)\n');
+    });
+
     it('fails when index is targeted on a non-directory file', async () => {
       const filePath = path.join(tmpDir, 'file.md');
       await fs.writeFile(filePath, 'plain file');

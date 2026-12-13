@@ -34,6 +34,10 @@ pnpm install
    - `chore(...)`: Maintenance, dependencies, tooling
 4. **Pre-commit Hooks**: `lefthook` runs automatically on `git commit` to verify formatting and linting.
 
+## Architecture Guidelines
+
+- **Universal Core Decoupling**: Universal OKF core (`src/`) must have zero Node.js dependencies (`node:fs`, `node:path`, `node:crypto`). Keep all file I/O decoupled via the `Repository` / `QueryableRepository` abstractions, placing Node-specific adapters strictly under `src/node/` (`@banksia/okf/node`).
+
 ## Quality Gates
 
 Before opening a pull request, ensure all checks pass:

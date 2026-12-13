@@ -149,6 +149,12 @@ export const createCommand = defineCommand({
       status = args.status as KnownStatus;
     }
 
+    if (args['superseded-by'] && status !== 'deprecated') {
+      console.warn(
+        'Warning: --superseded-by was provided without --status deprecated (§5.4)'
+      );
+    }
+
     try {
       await client.createConcept({
         filepath: targetPath,

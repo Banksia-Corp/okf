@@ -7,7 +7,8 @@
  * @packageDocumentation
  */
 
-import { Concept, isFresh } from './schema.js';
+import type { Concept } from './schema.js';
+import { isFresh } from './timestamp.js';
 
 /**
  * Result of evaluating an Attested Computation concept (§10).

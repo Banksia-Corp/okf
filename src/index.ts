@@ -17,6 +17,9 @@
  */
 
 export * from './schema.js';
+export * from './timestamp.js';
+export * from './trust.js';
+export * from './markdown.js';
 export * from './filter.js';
 export * from './parser.js';
 export * from './repository.js';

@@ -63,6 +63,9 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
 
       const subdirs = await repo.listSubdirectories();
       expect(subdirs).toEqual(['folder1', 'folder2']);
+
+      expect(await repo.listConcepts('.git')).toEqual([]);
+      expect(await repo.listSubdirectories('.git')).toEqual([]);
     });
 
     it('deletes concepts safely', async () => {
@@ -158,6 +161,36 @@ describe('Node Adapter FileSystemRepository & NodeFileAuditLogger', () => {
       expect(content.match(/^## 2026-09-26/gm)).toHaveLength(1);
       expect(content).toContain('Same day update');
       expect(content).toContain('Older backfill');
+    });
+
+    it('percent-encodes spaces and parentheses in target links and safely fences backticks in actor', async () => {
+      const logger = new NodeFileAuditLogger(tmpDir);
+      await logger.append({
+        actor: 'human:a`b',
+        action: 'create',
+        target: 'docs/my concept (v2).md',
+        summary: 'Created concept with spaces',
+        timestamp: '2026-09-26T12:00:00Z',
+      });
+
+      const content = await fs.readFile(path.join(tmpDir, 'log.md'), 'utf8');
+      expect(content).toContain(
+        '([docs/my concept (v2).md](docs/my%20concept%20%28v2%29.md))'
+      );
+      expect(content).toContain('by ``human:a`b``.');
+
+      await logger.append({
+        actor: 'human:luis',
+        action: 'update',
+        target: 'https://example.com/my spec (v2)',
+        summary: 'Linked external target',
+        timestamp: '2026-09-26T12:05:00Z',
+      });
+
+      const updated = await fs.readFile(path.join(tmpDir, 'log.md'), 'utf8');
+      expect(updated).toContain(
+        '([https://example.com/my spec (v2)](https://example.com/my%20spec%20%28v2%29))'
+      );
     });
   });
 });
