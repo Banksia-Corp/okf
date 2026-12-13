@@ -7,10 +7,17 @@
  * @packageDocumentation
  */
 
-import { Concept, sanitizeMarkdownCell } from './schema.js';
+import type { Concept } from './schema.js';
+import {
+  encodeMarkdownUrlPath,
+  sanitizeMarkdownCell,
+  sanitizeMarkdownLabel,
+} from './markdown.js';
 
 /**
  * Representation of an individual concept entry rendered within a generated directory index.
+ *
+ * @deprecated Unused since OKF v0.3 (§8) transitioned directory indexes to bullet lists generated directly from `Concept[]`. Scheduled for removal in v2.0.0.
  */
 export interface IndexEntry {
   /** Relative filename of the concept markdown file. */
@@ -21,27 +28,6 @@ export interface IndexEntry {
   title: string;
   /** Summary description of the concept. */
   description: string;
-}
-
-/**
- * Percent-encodes a relative Markdown link URL path per RFC 3986 (§6), preserving `/` separators
- * and encoding parentheses so link destinations cannot break CommonMark syntax.
- */
-function encodeMarkdownUrlPath(rawPath: string): string {
-  const singleLine = rawPath.replace(/[\r\n]+/g, ' ').trim();
-  return singleLine
-    .split('/')
-    .map((seg) =>
-      encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29')
-    )
-    .join('/');
-}
-
-/**
- * Sanitizes a Markdown link label (`[label]`), escaping brackets, pipes, and collapsing newlines.
- */
-function sanitizeMarkdownLabel(text: string): string {
-  return sanitizeMarkdownCell(text).replace(/\[/g, '\\[').replace(/\]/g, '\\]');
 }
 
 /**

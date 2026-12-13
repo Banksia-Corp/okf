@@ -294,4 +294,50 @@ describe('CLI Create Command Integration', () => {
 
     logSpy.mockRestore();
   });
+
+  it('warns when --superseded-by is passed without --status deprecated (§5.4)', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const exitCode = await runCli([
+      'create',
+      'warn-superseded.md',
+      '--title',
+      'Warn Superseded',
+      '--superseded-by',
+      './replacement.md',
+      '--no-log',
+    ]);
+
+    expect(exitCode).toBe(0);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('--superseded-by')
+    );
+
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it('does not warn when --superseded-by is passed with --status deprecated (§5.4)', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const exitCode = await runCli([
+      'create',
+      'ok-superseded.md',
+      '--title',
+      'OK Superseded',
+      '--status',
+      'deprecated',
+      '--superseded-by',
+      './replacement.md',
+      '--no-log',
+    ]);
+
+    expect(exitCode).toBe(0);
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+  });
 });

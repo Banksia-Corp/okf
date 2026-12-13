@@ -158,6 +158,54 @@ Reference [RFC](./rfc.txt).
       // With okfVersion: '0.3', bare path resolves file-relative only (no fallback)
       const v3Graph = buildGraph(bundleConcepts, { okfVersion: '0.3' });
       expect(v3Graph.edges).toHaveLength(0);
+
+      // Parses <major>.<minor> versions (e.g. '0.2.1' enables fallback, '0.3.1' / '1.0' disables)
+      expect(
+        buildGraph(bundleConcepts, { okfVersion: '0.2.1' }).edges
+      ).toHaveLength(1);
+      expect(
+        buildGraph(bundleConcepts, { okfVersion: '0.1.0' }).edges
+      ).toHaveLength(1);
+      expect(
+        buildGraph(bundleConcepts, { okfVersion: '0.3.1' }).edges
+      ).toHaveLength(0);
+      expect(
+        buildGraph(bundleConcepts, { okfVersion: '1.0' }).edges
+      ).toHaveLength(0);
+    });
+
+    it('only extracts superseded_by graph edges when status === "deprecated" (§5.4)', () => {
+      const nonDeprecated: Concept[] = [
+        {
+          id: 'concepts/active-ish',
+          filepath: 'concepts/active-ish.md',
+          frontmatter: {
+            type: 'concept',
+            status: 'stable',
+            superseded_by: './target.md',
+          },
+          body: '',
+        },
+        {
+          id: 'concepts/draft-doc',
+          filepath: 'concepts/draft-doc.md',
+          frontmatter: {
+            type: 'concept',
+            status: 'draft',
+            superseded_by: './target.md',
+          },
+          body: '',
+        },
+        {
+          id: 'concepts/target',
+          filepath: 'concepts/target.md',
+          frontmatter: { type: 'concept', status: 'stable' },
+          body: '',
+        },
+      ];
+
+      const graph = buildGraph(nonDeprecated, { okfVersion: '0.3' });
+      expect(graph.edges).toHaveLength(0);
     });
 
     it('ignores non-.md path fields (directories and scope descriptors) and preserves dual link + path-field edges (§5.1, §6.4)', () => {

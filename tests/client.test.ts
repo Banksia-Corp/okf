@@ -239,4 +239,44 @@ Content
     // okf_version: "0.3" disables v0.2 bare-path bundle-root fallback
     expect(graph.edges).toHaveLength(0);
   });
+
+  it('rejects reserved filenames (index.md, log.md) and dot-prefixed paths in getConcept and createConcept (§3.1, §3.2)', async () => {
+    const repo = new InMemoryRepository({
+      'index.md': '---\ntype: concept\n---\nReserved',
+      'sub/log.md': '---\ntype: concept\n---\nReserved',
+      '.hidden.md': '---\ntype: concept\n---\nHidden',
+      'docs/.secret/item.md': '---\ntype: concept\n---\nHidden nested',
+      './concepts/valid.md': '---\ntype: concept\ntitle: Valid\n---\nBody',
+    });
+    const client = new Client({ repository: repo });
+
+    for (const badPath of [
+      'index.md',
+      'log.md',
+      'sub/index.md',
+      'sub/log.md',
+      'index.md/.',
+      'sub/log.md/./',
+    ]) {
+      await expect(client.getConcept(badPath)).rejects.toThrow(
+        /Reserved OKF filename/
+      );
+      await expect(
+        client.createConcept({ filepath: badPath, title: 'Bad' })
+      ).rejects.toThrow(/Reserved OKF filename/);
+    }
+
+    for (const hiddenPath of ['.hidden.md', 'docs/.secret/item.md']) {
+      await expect(client.getConcept(hiddenPath)).rejects.toThrow(
+        /Dot-prefixed hidden path/
+      );
+      await expect(
+        client.createConcept({ filepath: hiddenPath, title: 'Hidden' })
+      ).rejects.toThrow(/Dot-prefixed hidden path/);
+    }
+
+    // Relative ./ prefix is permitted
+    const valid = await client.getConcept('./concepts/valid.md');
+    expect(valid.frontmatter.title).toBe('Valid');
+  });
 });

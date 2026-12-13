@@ -7,7 +7,8 @@
  */
 
 import type { Concept, ConceptStatus, TrustTier } from './schema.js';
-import { deriveTrustTier, isFresh } from './schema.js';
+import { isFresh } from './timestamp.js';
+import { deriveTrustTier } from './trust.js';
 
 /**
  * Filter predicate parameters used when querying concepts from a repository or collection.

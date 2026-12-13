@@ -12,6 +12,15 @@ import {
   isFresh,
   parseOkfTimestampMs,
 } from '../src/schema.js';
+import {
+  isFresh as isFreshDirect,
+  parseOkfTimestampMs as parseOkfTimestampMsDirect,
+} from '../src/timestamp.js';
+import { deriveTrustTier as deriveTrustTierDirect } from '../src/trust.js';
+import {
+  formatMarkdownCodeSpan,
+  sanitizeMarkdownCell,
+} from '../src/markdown.js';
 
 describe('OKF v0.3 Schema Rules', () => {
   describe('ActorSchema', () => {
@@ -315,6 +324,21 @@ describe('OKF v0.3 Schema Rules', () => {
     it('never treats malformed stale_after values as fresh (§5.5)', () => {
       expect(isFresh('invalid-date', fixedNow)).toBe(false);
       expect(isFresh('2026-02-31', fixedNow)).toBe(false);
+    });
+  });
+
+  describe('SRP module re-exports & Markdown helpers', () => {
+    it('exports timestamp and trust helpers directly and via schema.ts', () => {
+      expect(parseOkfTimestampMsDirect).toBe(parseOkfTimestampMs);
+      expect(isFreshDirect).toBe(isFresh);
+      expect(deriveTrustTierDirect).toBe(deriveTrustTier);
+    });
+
+    it('formats inline code spans safely when backticks are present', () => {
+      expect(formatMarkdownCodeSpan('human:luis')).toBe('`human:luis`');
+      expect(formatMarkdownCodeSpan('human:a`b')).toBe('``human:a`b``');
+      expect(formatMarkdownCodeSpan('`edge`')).toBe('`` `edge` ``');
+      expect(sanitizeMarkdownCell('a|b')).toBe('a\\|b');
     });
   });
 });

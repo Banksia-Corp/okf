@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { InMemoryRepository } from '../src/repository.js';
+import {
+  InMemoryRepository,
+  hasHiddenSegment,
+  isReservedFilename,
+} from '../src/repository.js';
 
 describe('InMemoryRepository', () => {
   it('normalizes input paths with forward slashes and removes leading ./ or slashes', async () => {
@@ -99,5 +103,21 @@ describe('InMemoryRepository', () => {
     expect(await repo.exists('to-delete.md')).toBe(true);
     await repo.deleteConcept('to-delete.md');
     expect(await repo.exists('to-delete.md')).toBe(false);
+  });
+
+  it('exports shared hasHiddenSegment and isReservedFilename path helpers (§3.1, §3.2)', () => {
+    expect(hasHiddenSegment('.hidden.md')).toBe(true);
+    expect(hasHiddenSegment('docs/.secret/note.md')).toBe(true);
+    expect(hasHiddenSegment('docs\\.git\\config')).toBe(true);
+    expect(hasHiddenSegment('./concepts/valid.md')).toBe(false);
+    expect(hasHiddenSegment('concepts/valid.md')).toBe(false);
+
+    expect(isReservedFilename('index.md')).toBe(true);
+    expect(isReservedFilename('log.md')).toBe(true);
+    expect(isReservedFilename('docs/index.md')).toBe(true);
+    expect(isReservedFilename('docs\\log.md')).toBe(true);
+    expect(isReservedFilename('index.md/.')).toBe(true);
+    expect(isReservedFilename('docs/log.md/./')).toBe(true);
+    expect(isReservedFilename('docs/my-index.md')).toBe(false);
   });
 });

@@ -9,12 +9,8 @@
  */
 
 import matter from '@11ty/gray-matter';
-import {
-  Concept,
-  FrontmatterSchema,
-  KNOWN_STATUSES,
-  parseOkfTimestampMs,
-} from './schema.js';
+import { Concept, FrontmatterSchema, KNOWN_STATUSES } from './schema.js';
+import { parseOkfTimestampMs } from './timestamp.js';
 
 /**
  * Outcome of parsing a markdown document for OKF frontmatter and body.
@@ -79,17 +75,68 @@ function isEmptyValue(val: unknown): boolean {
   return false;
 }
 
+const KNOWN_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
+  'type',
+  'title',
+  'description',
+  'resource',
+  'tags',
+  'sources',
+  'usage_window',
+  'generated',
+  'verified',
+  'status',
+  'superseded_by',
+  'stale_after',
+  'runtime',
+  'parameters',
+  'computation',
+  'executor',
+  'attester',
+]);
+
+const KNOWN_USAGE_WINDOW_KEYS: ReadonlySet<string> = new Set(['from', 'to']);
+const KNOWN_SOURCE_KEYS: ReadonlySet<string> = new Set([
+  'resource',
+  'id',
+  'title',
+  'author',
+  'usage_count',
+  'last_modified',
+  'usage_window',
+]);
+const KNOWN_GENERATED_KEYS: ReadonlySet<string> = new Set(['by', 'at']);
+const KNOWN_VERIFIED_KEYS: ReadonlySet<string> = new Set(['by', 'at']);
+const KNOWN_PARAMETER_KEYS: ReadonlySet<string> = new Set([
+  'name',
+  'type',
+  'required',
+]);
+const KNOWN_EXECUTOR_KEYS: ReadonlySet<string> = new Set([
+  'resource',
+  'receipt',
+]);
+const KNOWN_ATTESTER_KEYS: ReadonlySet<string> = new Set(['resource']);
+
 /**
- * Recursively strips `null`, `""`, and `[]` from a known OKF family mapping (§11.2 Rule 1).
+ * Strips `null`, `""`, and `[]` from known OKF keys inside a family mapping (§11.2 Rule 1)
+ * while preserving arbitrary extension keys (`x-*`, §4.1).
  */
 function stripEmptyFields(
-  obj: Record<string, unknown>
+  obj: Record<string, unknown>,
+  knownKeys: ReadonlySet<string>,
+  nestedKnownKeys?: Readonly<Record<string, ReadonlySet<string>>>
 ): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
+    if (!knownKeys.has(k)) {
+      cleaned[k] = v;
+      continue;
+    }
     if (isEmptyValue(v)) continue;
-    if (isPlainObject(v)) {
-      const nested = stripEmptyFields(v);
+    const childKeys = nestedKnownKeys?.[k];
+    if (childKeys && isPlainObject(v)) {
+      const nested = stripEmptyFields(v, childKeys);
       if (Object.keys(nested).length > 0) {
         cleaned[k] = nested;
       }
@@ -106,16 +153,18 @@ function stripEmptyFields(
  */
 function normalizeFamilyList(
   value: unknown,
+  knownKeys: ReadonlySet<string>,
   isValid: (item: Record<string, unknown>) => boolean,
   warningMessage: string,
-  warnings: string[]
+  warnings: string[],
+  nestedKnownKeys?: Readonly<Record<string, ReadonlySet<string>>>
 ): Record<string, unknown>[] | undefined {
   const rawItems = Array.isArray(value) ? value : [value];
   const validItems: Record<string, unknown>[] = [];
 
   for (const rawItem of rawItems) {
     if (isPlainObject(rawItem)) {
-      const cleaned = stripEmptyFields(rawItem);
+      const cleaned = stripEmptyFields(rawItem, knownKeys, nestedKnownKeys);
       if (isValid(cleaned)) {
         validItems.push(cleaned);
         continue;
@@ -129,7 +178,8 @@ function normalizeFamilyList(
 
 /**
  * Normalizes raw parsed frontmatter according to OKF v0.3 §11.2 consumer rules:
- * - Null, empty string, and empty list values are treated as absent (including inside nested families).
+ * - Null, empty string, and empty list values are treated as absent for known OKF keys
+ *   (including inside nested families), while extension keys (`x-*`, §4.1) are preserved.
  * - Single-item values for list fields (`tags`, `sources`, `verified`, `parameters`, `executor.receipt`)
  *   are wrapped as 1-item lists (without splitting scalar `tags` on commas).
  * - Entries in `generated`, `sources`, `verified`, and `parameters` missing required keys are skipped with warnings.
@@ -141,7 +191,11 @@ function normalizeRawFrontmatter(
   const data: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(raw)) {
-    if (key !== 'type' && isEmptyValue(value)) {
+    if (
+      key !== 'type' &&
+      KNOWN_FRONTMATTER_KEYS.has(key) &&
+      isEmptyValue(value)
+    ) {
       continue;
     }
     data[key] = value;
@@ -154,7 +208,10 @@ function normalizeRawFrontmatter(
 
   // Nested empty-value stripping for known object families (§11.2 Rule 1)
   if (isPlainObject(data.usage_window)) {
-    const cleaned = stripEmptyFields(data.usage_window);
+    const cleaned = stripEmptyFields(
+      data.usage_window,
+      KNOWN_USAGE_WINDOW_KEYS
+    );
     if (Object.keys(cleaned).length > 0) {
       data.usage_window = cleaned;
     } else {
@@ -163,7 +220,7 @@ function normalizeRawFrontmatter(
   }
 
   if (isPlainObject(data.attester)) {
-    const cleaned = stripEmptyFields(data.attester);
+    const cleaned = stripEmptyFields(data.attester, KNOWN_ATTESTER_KEYS);
     if (Object.keys(cleaned).length > 0) {
       data.attester = cleaned;
     } else {
@@ -173,7 +230,7 @@ function normalizeRawFrontmatter(
 
   if (data.generated !== undefined) {
     if (isPlainObject(data.generated)) {
-      const cleaned = stripEmptyFields(data.generated);
+      const cleaned = stripEmptyFields(data.generated, KNOWN_GENERATED_KEYS);
       if (typeof cleaned.by === 'string' && cleaned.by.trim() !== '') {
         data.generated = cleaned;
       } else {
@@ -193,10 +250,12 @@ function normalizeRawFrontmatter(
   if (data.sources !== undefined) {
     const normalized = normalizeFamilyList(
       data.sources,
+      KNOWN_SOURCE_KEYS,
       (item) =>
         typeof item.resource === 'string' && item.resource.trim() !== '',
       'Ignored sources entry missing required "resource" key (§5.1, §11.2)',
-      warnings
+      warnings,
+      { usage_window: KNOWN_USAGE_WINDOW_KEYS }
     );
     if (normalized) {
       data.sources = normalized;
@@ -208,6 +267,7 @@ function normalizeRawFrontmatter(
   if (data.verified !== undefined) {
     const normalized = normalizeFamilyList(
       data.verified,
+      KNOWN_VERIFIED_KEYS,
       (item) =>
         typeof item.by === 'string' &&
         item.by.trim() !== '' &&
@@ -225,6 +285,7 @@ function normalizeRawFrontmatter(
   if (data.parameters !== undefined) {
     const normalized = normalizeFamilyList(
       data.parameters,
+      KNOWN_PARAMETER_KEYS,
       (item) =>
         typeof item.name === 'string' &&
         item.name.trim() !== '' &&
@@ -241,7 +302,7 @@ function normalizeRawFrontmatter(
   }
 
   if (isPlainObject(data.executor)) {
-    const exec = stripEmptyFields(data.executor);
+    const exec = stripEmptyFields(data.executor, KNOWN_EXECUTOR_KEYS);
     if (exec.receipt !== undefined && !Array.isArray(exec.receipt)) {
       exec.receipt = [String(exec.receipt)];
     }

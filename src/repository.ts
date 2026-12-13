@@ -41,17 +41,31 @@ export interface QueryableRepository extends Repository {
 }
 
 /**
- * Checks whether a bundle-relative path contains any dot-prefixed segment (§3.2 rule 4).
+ * Checks whether a bundle-relative path contains any dot-prefixed hidden segment (§3.2 rule 4).
+ * Ignores current-directory (`.`) and parent-directory (`..`) navigation tokens.
+ *
+ * @param filepath - Bundle-relative path to inspect.
+ * @returns `true` if any path segment starts with `.` (other than `.` or `..`).
  */
-function hasHiddenSegment(filepath: string): boolean {
-  return filepath.split('/').some((seg) => seg.startsWith('.'));
+export function hasHiddenSegment(filepath: string): boolean {
+  const normalized = filepath.replace(/\\/g, '/');
+  return normalized
+    .split('/')
+    .some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..');
 }
 
 /**
  * Checks whether a filename is reserved by OKF (`index.md` or `log.md`, §3.1).
+ *
+ * @param filepath - Bundle-relative path or filename to inspect.
+ * @returns `true` if the basename is `'index.md'` or `'log.md'`.
  */
-function isReservedFilename(filepath: string): boolean {
-  const base = filepath.includes('/') ? filepath.split('/').pop()! : filepath;
+export function isReservedFilename(filepath: string): boolean {
+  const parts = filepath
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((seg) => seg !== '' && seg !== '.');
+  const base = parts[parts.length - 1] ?? '';
   return base === 'index.md' || base === 'log.md';
 }
 

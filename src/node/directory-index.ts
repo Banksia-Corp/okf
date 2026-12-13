@@ -14,11 +14,11 @@ import { Concept } from '../schema.js';
 import { generateIndexMarkdown } from '../indexer.js';
 
 /**
- * Extracts a leading YAML frontmatter block (`---\n...\n---`) verbatim from raw markdown, if present.
+ * Extracts a leading YAML frontmatter block (`---\n...\n---` or empty `---\n---`) verbatim from raw markdown, if present.
  */
 function extractRawFrontmatter(raw: string): string | undefined {
   const match = raw.match(
-    /^---[ \t]*\r?\n[\s\S]*?\r?\n---(?=[ \t]*(?:\r?\n|$))/
+    /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---(?=[ \t]*(?:\r?\n|$))/
   );
   return match ? match[0] : undefined;
 }

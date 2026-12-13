@@ -200,4 +200,63 @@ Helper body.
     expect(stringified).toContain('type: concept');
     expect(stringified).toContain('Helper body.');
   });
+
+  it('preserves empty x-* extension keys on parse() -> stringify() while stripping known empty OKF keys (§4.1, §11.2)', () => {
+    const raw = `---
+type: concept
+stale_after: ""
+tags: []
+x-empty-str: ""
+x-empty-list: []
+x-null-val: null
+usage_window:
+  from: ""
+  x-window-note: ""
+sources:
+  - resource: https://example.com/spec
+    author: ""
+    usage_window:
+      to: ""
+      x-src-window: ""
+    x-source-empty: ""
+---
+Extension preservation body.
+`;
+    const parsed = parser.parse(raw, 'extensions.md');
+    expect(parsed.valid).toBe(true);
+    const fm = parsed.concept!.frontmatter;
+
+    // Known empty OKF keys are stripped per §11.2
+    expect(fm.stale_after).toBeUndefined();
+    expect(fm.tags).toBeUndefined();
+    expect(fm.usage_window?.from).toBeUndefined();
+    expect(fm.sources?.[0].author).toBeUndefined();
+    expect(fm.sources?.[0].usage_window?.to).toBeUndefined();
+
+    // Empty extension keys are preserved at top level and nested levels per §4.1
+    expect(fm['x-empty-str']).toBe('');
+    expect(fm['x-empty-list']).toEqual([]);
+    expect(fm['x-null-val']).toBeNull();
+    expect(fm.usage_window?.['x-window-note']).toBe('');
+    expect(fm.sources?.[0]['x-source-empty']).toBe('');
+    expect(fm.sources?.[0].usage_window?.['x-src-window']).toBe('');
+
+    const roundTrip = parser.parse(
+      parser.stringify(parsed.concept!),
+      'extensions.md'
+    );
+    expect(roundTrip.valid).toBe(true);
+    expect(roundTrip.concept?.frontmatter['x-empty-str']).toBe('');
+    expect(roundTrip.concept?.frontmatter['x-empty-list']).toEqual([]);
+    expect(roundTrip.concept?.frontmatter['x-null-val']).toBeNull();
+    expect(roundTrip.concept?.frontmatter.usage_window?.['x-window-note']).toBe(
+      ''
+    );
+    expect(roundTrip.concept?.frontmatter.sources?.[0]['x-source-empty']).toBe(
+      ''
+    );
+    expect(
+      roundTrip.concept?.frontmatter.sources?.[0].usage_window?.['x-src-window']
+    ).toBe('');
+  });
 });
