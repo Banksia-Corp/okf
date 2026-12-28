@@ -20,7 +20,7 @@ Welcome to `@banksia/okf`! This file defines the repository conventions, quality
 3. **Markdown Link Integrity**:
    - All links in markdown documentation must be relative (e.g. `./docs/...` instead of `/docs/...`).
 4. **Issue-Driven Development**:
-   - Track all units of work against GitHub Issues in [Banksia-Corp/okf](https://github.com/Banksia-Corp/okf).
+   - Track all units of work against GitHub Issues in [Banksia-Corp/okf](https://github.com/Banksia-Corp/okf) using the `github-issues` skill.
    - Reference issue numbers in branch names, commit messages, and PR descriptions.
 5. **Quality Gates & Commits**:
    - Always ensure `pnpm run lint` and `pnpm run format` succeed before completing a task.
